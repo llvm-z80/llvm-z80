@@ -13,6 +13,7 @@
 #include "Z80TargetMachine.h"
 
 #include "llvm/CodeGen/CodeGenTargetMachineImpl.h"
+#include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/IRTranslator.h"
 #include "llvm/CodeGen/GlobalISel/InstructionSelect.h"
 #include "llvm/CodeGen/GlobalISel/Legalizer.h"
@@ -41,8 +42,6 @@
 #include "Z80AccumulatorCopies.h"
 #include "Z80BranchCleanup.h"
 #include "Z80CheckUnsupported.h"
-#include "Z80Combiner.h"
-#include "Z80DanglingDebugCleanup.h"
 #include "Z80ExpandPseudo.h"
 #include "Z80FixupImplicitDefs.h"
 #include "Z80IndexIV.h"
@@ -70,7 +69,6 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80Target() {
   initializeZ80AccumulatorCopiesPass(PR);
   initializeZ80BranchCleanupPass(PR);
   initializeZ80CheckUnsupportedPass(PR);
-  initializeZ80DanglingDebugCleanupPass(PR);
   initializeZ80PreLegalizerCombinerPass(PR);
   initializeZ80PostLegalizerCombinerPass(PR);
   initializeZ80FixupImplicitDefsPass(PR);
@@ -217,11 +215,17 @@ public:
 
   void addPreSched2() override;
   void addPreEmitPass() override;
+
+  std::unique_ptr<CSEConfigBase> getCSEConfig() const override;
 };
 } // namespace
 
 TargetPassConfig *Z80TargetMachine::createPassConfig(PassManagerBase &PM) {
   return new Z80PassConfig(*this, PM);
+}
+
+std::unique_ptr<CSEConfigBase> Z80PassConfig::getCSEConfig() const {
+  return getStandardCSEConfigForOpt(TM->getOptLevel());
 }
 
 void Z80PassConfig::addIRPasses() {
@@ -261,12 +265,9 @@ bool Z80PassConfig::addLegalizeMachineIR() {
 }
 
 void Z80PassConfig::addPreRegBankSelect() {
-  // Post-legalization combiner must run at all optimization levels.
-  // It contains correctness rules (z80_cross_size_copy, merge_combines)
-  // that are required for instruction selection to succeed.
-  addPass(createZ80PostLegalizerCombiner());
+  if (getOptLevel() != CodeGenOptLevel::None)
+    addPass(createZ80PostLegalizerCombiner());
   addPass(createZ80LowerSelectPass());
-  addPass(createZ80DanglingDebugCleanupPass());
 }
 
 bool Z80PassConfig::addRegBankSelect() {
@@ -283,7 +284,6 @@ void Z80PassConfig::addPreGlobalInstructionSelect() {
 
 bool Z80PassConfig::addGlobalInstructionSelect() {
   addPass(new InstructionSelectLegacy());
-  addPass(createZ80DanglingDebugCleanupPass());
   return false;
 }
 

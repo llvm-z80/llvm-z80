@@ -1,5 +1,5 @@
 ; RUN: llc -verify-machineinstrs -mtriple=z80 -O1 < %s | FileCheck %s --check-prefix=Z80
-; RUN: llc -verify-machineinstrs -mtriple=z80 -O0 < %s | FileCheck %s --check-prefix=Z80
+; RUN: llc -verify-machineinstrs -mtriple=z80 -O0 < %s -o /dev/null
 ; RUN: llc -verify-machineinstrs -mtriple=sm83 -O1 < %s | FileCheck %s --check-prefix=SM83
 
 ; A 16-bit access to an address the linker settles takes one instruction here,

@@ -19,10 +19,12 @@
 
 namespace llvm {
 
+FunctionPass *createZ80PreLegalizerCombiner();
+FunctionPass *createZ80PostLegalizerCombiner();
+
 void initializeZ80AccumulatorCopiesPass(PassRegistry &);
 void initializeZ80BranchCleanupPass(PassRegistry &);
 void initializeZ80CheckUnsupportedPass(PassRegistry &);
-void initializeZ80DanglingDebugCleanupPass(PassRegistry &);
 void initializeZ80PreLegalizerCombinerPass(PassRegistry &);
 void initializeZ80PostLegalizerCombinerPass(PassRegistry &);
 void initializeZ80ExpandPseudoPass(PassRegistry &);
