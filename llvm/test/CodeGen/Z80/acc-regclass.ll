@@ -14,7 +14,7 @@
 ; MIR-NEXT:  {{%[0-9]+}}:gr8 = COPY [[OUT]]
 ; MIR:       XOR_Ac_r
 ; MIR:       AND_Ac_n {{%[0-9]+}}, 15
-; MIR:       {{%[0-9]+}}:gr8 = INC_r
+; MIR:       {{%[0-9]+}}:gr8 = nuw nsw INC_r
 
 ; Z80-LABEL: _chain:
 ; Z80:       add a,l

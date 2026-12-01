@@ -21,16 +21,13 @@ let TargetPrefix = "z80" in {
                               [IntrNoMem, IntrHasSideEffects, IntrNoCallback]>;
 
   // void @llvm.z80.halt()
-  def int_z80_halt
-      : Intrinsic<[], [], [IntrNoMem, IntrHasSideEffects, IntrNoCallback]>;
+  def int_z80_halt : Intrinsic<[], [], [IntrHasSideEffects, IntrNoCallback]>;
 
   // void @llvm.z80.di()
-  def int_z80_di
-      : Intrinsic<[], [], [IntrNoMem, IntrHasSideEffects, IntrNoCallback]>;
+  def int_z80_di : Intrinsic<[], [], [IntrHasSideEffects, IntrNoCallback]>;
 
   // void @llvm.z80.ei()
-  def int_z80_ei
-      : Intrinsic<[], [], [IntrNoMem, IntrHasSideEffects, IntrNoCallback]>;
+  def int_z80_ei : Intrinsic<[], [], [IntrHasSideEffects, IntrNoCallback]>;
 
   // void @llvm.z80.nop()
   def int_z80_nop
