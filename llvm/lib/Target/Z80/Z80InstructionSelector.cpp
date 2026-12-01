@@ -209,46 +209,6 @@ static std::optional<uint16_t> getConstantAddr(Register AddrReg,
                                0xFFFF);
 }
 
-/// Recognize an address the linker settles: a global, or a global displaced by
-/// a constant. The direct forms take such an address as an immediate, so
-/// nothing has to reach a pointer register first.
-static bool getGlobalAddr(Register AddrReg, MachineRegisterInfo &MRI,
-                          const GlobalValue *&GV, int64_t &Offset) {
-  Offset = 0;
-  MachineInstr *Def = MRI.getVRegDef(AddrReg);
-  while (Def) {
-    switch (Def->getOpcode()) {
-    case TargetOpcode::G_INTTOPTR:
-    case TargetOpcode::G_PTRTOINT:
-    case TargetOpcode::COPY:
-      if (!Def->getOperand(1).isReg() ||
-          !Def->getOperand(1).getReg().isVirtual())
-        return false;
-      Def = MRI.getVRegDef(Def->getOperand(1).getReg());
-      continue;
-    case TargetOpcode::G_PTR_ADD: {
-      std::optional<int64_t> Disp =
-          getIConstantVRegSExtVal(Def->getOperand(2).getReg(), MRI);
-      if (!Disp)
-        return false;
-      Offset += *Disp;
-      Def = MRI.getVRegDef(Def->getOperand(1).getReg());
-      continue;
-    }
-    case TargetOpcode::G_GLOBAL_VALUE:
-      GV = Def->getOperand(1).getGlobal();
-      Offset += Def->getOperand(1).getOffset();
-      // Pointer arithmetic wraps at the width of a pointer; a chain that sums
-      // past it would leave an out-of-range addend in the relocation.
-      Offset = static_cast<int16_t>(Offset);
-      return true;
-    default:
-      return false;
-    }
-  }
-  return false;
-}
-
 #define GET_GLOBALISEL_IMPL
 #include "Z80GenGlobalISel.inc"
 #undef GET_GLOBALISEL_IMPL
@@ -1155,22 +1115,10 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     return true;
   }
 
-  case TargetOpcode::G_GLOBAL_VALUE: {
-    // Load address of global variable, displaced by the constant the
-    // combiner folded into it.
-    Register DstReg = MI.getOperand(0).getReg();
-    const MachineOperand &GVOp = MI.getOperand(1);
-
-    // Constrain destination to 16-bit register class
-    if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI))
-      return false;
-
-    // Use LD_r16_nn pseudo with the global's address
-    BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::LD_rr_nn), DstReg)
-        .addGlobalAddress(GVOp.getGlobal(), GVOp.getOffset());
-    MI.eraseFromParent();
+  case TargetOpcode::G_GLOBAL_VALUE:
+    MI.setDesc(TII.get(Z80::LD_rr_nn));
+    constrainSelectedInstRegOperands(MI, TII, TRI, RBI);
     return true;
-  }
 
   case TargetOpcode::G_BLOCK_ADDR: {
     // Load address of a basic block (for computed goto)
@@ -1230,13 +1178,12 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     // bytes through it. SM83 has no such instruction.
     if (DstTy.getSizeInBits() == 16 && MI.hasOneMemOperand() &&
         !MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
-      const GlobalValue *GV = nullptr;
-      int64_t Offset = 0;
-      if (getGlobalAddr(AddrReg, MRI, GV, Offset)) {
+      if (MachineInstr *GVDef =
+              getOpcodeDef(TargetOpcode::G_GLOBAL_VALUE, AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI))
           return false;
         BuildMI(MBB, MI, DL, TII.get(Z80::LOAD16_ABS), DstReg)
-            .addGlobalAddress(GV, Offset)
+            .add(GVDef->getOperand(1))
             .cloneMemRefs(MI);
         MI.eraseFromParent();
         return true;
@@ -1371,13 +1318,12 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     // See the matching fold in G_LOAD.
     if (SrcTy.getSizeInBits() == 16 && MI.hasOneMemOperand() &&
         !MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
-      const GlobalValue *GV = nullptr;
-      int64_t Offset = 0;
-      if (getGlobalAddr(AddrReg, MRI, GV, Offset)) {
+      if (MachineInstr *GVDef =
+              getOpcodeDef(TargetOpcode::G_GLOBAL_VALUE, AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(SrcReg, Z80::GR16RegClass, MRI))
           return false;
         BuildMI(MBB, MI, DL, TII.get(Z80::STORE16_ABS))
-            .addGlobalAddress(GV, Offset)
+            .add(GVDef->getOperand(1))
             .addReg(SrcReg)
             .cloneMemRefs(MI);
         MI.eraseFromParent();
@@ -2140,10 +2086,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     // Look through G_FREEZE — it's semantically a no-op that prevents
     // poison propagation but doesn't affect code generation.
-    MachineInstr *FreezeMI = nullptr;
     if (CondDef && CondDef->getOpcode() == TargetOpcode::G_FREEZE &&
         MRI.hasOneNonDBGUse(CondReg)) {
-      FreezeMI = CondDef;
       CondReg = CondDef->getOperand(1).getReg();
       CondDef = MRI.getVRegDef(CondReg);
     }
@@ -2151,11 +2095,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     if (CondDef && CondDef->getParent() == &MBB &&
         MRI.hasOneNonDBGUse(CondReg)) {
       if (CondDef->getOpcode() == TargetOpcode::G_ICMP) {
-        if (emitFusedCompareAndBranch(MBB, MI, *CondDef, MRI)) {
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
+        if (emitFusedCompareAndBranch(MBB, MI, *CondDef, MRI))
           return true;
-        }
       } else if (CondDef->getOpcode() == Z80::G_Z80_ICMP32) {
         auto Pred =
             static_cast<CmpInst::Predicate>(CondDef->getOperand(1).getImm());
@@ -2183,9 +2124,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           }
           BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(JumpOpc))
               .addMBB(TargetMBB);
-          CondDef->eraseFromParent();
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
           MI.eraseFromParent();
           return true;
         }
@@ -2221,9 +2159,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           }
           BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(JumpOpc))
               .addMBB(TargetMBB);
-          CondDef->eraseFromParent();
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
           MI.eraseFromParent();
           return true;
         }

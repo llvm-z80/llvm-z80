@@ -1,20 +1,19 @@
-//===-- Z80PostLegalizerCombiner.cpp
-//---------------------------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// Post-legalization combines on generic MachineInstrs.
-// The combines here must preserve instruction legality.
-//
+///
+/// \file
+/// Post-legalization combines on generic MachineInstrs.
+///
 //===----------------------------------------------------------------------===//
 
 #include "Z80.h"
-#include "Z80Combiner.h"
 #include "Z80Subtarget.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/Combiner.h"
 #include "llvm/CodeGen/GlobalISel/CombinerHelper.h"
@@ -25,6 +24,13 @@
 #include "llvm/CodeGen/GlobalISel/Utils.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/TargetPassConfig.h"
+#include "llvm/IR/Function.h"
+#include "llvm/Pass.h"
+#include "llvm/Support/CodeGen.h"
+#include "llvm/Support/ErrorHandling.h"
+#include <cassert>
+#include <cstdint>
 
 #define GET_GICOMBINER_DEPS
 #include "Z80GenPostLegalizeGICombiner.inc"
@@ -34,47 +40,25 @@
 
 using namespace llvm;
 
+// ptr_add (global_value @g + o), c -> global_value @g + (o + c)
+// Applied from the fold_global_offset pattern in Z80Combine.td.
+// The localizer then rematerializes the address next to each use.
+static void applyFoldGlobalOffset(MachineInstr &MI, const MachineOperand &GVOp,
+                                  const MachineOperand &Imm,
+                                  MachineIRBuilder &B) {
+  // Pointer arithmetic wraps at 16 bits. Keep the addend in that range.
+  int16_t Offset =
+      static_cast<int16_t>(GVOp.getOffset() + Imm.getCImm()->getSExtValue());
+  auto GV = B.buildGlobalValue(MI.getOperand(0), GVOp.getGlobal());
+  GV->getOperand(1).setOffset(Offset);
+  MI.eraseFromParent();
+}
+
 namespace {
 
 #define GET_GICOMBINER_TYPES
 #include "Z80GenPostLegalizeGICombiner.inc"
 #undef GET_GICOMBINER_TYPES
-
-// A global displaced by constants is one address the linker settles. Carried
-// in the global's own offset it stays a single constant, which the localizer
-// then materializes next to each use instead of keeping it live from where
-// the displacement was added. Runs after legalization so that the
-// displacements the legalizer adds when it splits a wide access fold too.
-bool matchFoldGlobalOffset(MachineInstr &MI, MachineRegisterInfo &MRI,
-                           std::pair<const GlobalValue *, int64_t> &MatchInfo) {
-  int64_t Offset = 0;
-  MachineInstr *Def = &MI;
-  while (Def && Def->getOpcode() == TargetOpcode::G_PTR_ADD) {
-    std::optional<int64_t> Disp =
-        getIConstantVRegSExtVal(Def->getOperand(2).getReg(), MRI);
-    if (!Disp)
-      return false;
-    Offset += *Disp;
-    Def = MRI.getVRegDef(Def->getOperand(1).getReg());
-  }
-  if (!Def || Def->getOpcode() != TargetOpcode::G_GLOBAL_VALUE)
-    return false;
-  const MachineOperand &GVOp = Def->getOperand(1);
-  // Pointer arithmetic wraps at the width of a pointer; a sum past it would
-  // leave an out-of-range addend in the relocation.
-  MatchInfo = {GVOp.getGlobal(),
-               static_cast<int16_t>(GVOp.getOffset() + Offset)};
-  return true;
-}
-
-void applyFoldGlobalOffset(
-    MachineInstr &MI, MachineIRBuilder &B,
-    const std::pair<const GlobalValue *, int64_t> &MatchInfo) {
-  B.setInstrAndDebugLoc(MI);
-  auto GV = B.buildGlobalValue(MI.getOperand(0).getReg(), MatchInfo.first);
-  GV->getOperand(1).setOffset(MatchInfo.second);
-  MI.eraseFromParent();
-}
 
 class Z80PostLegalizerCombinerImpl : public Combiner {
 protected:
@@ -104,6 +88,23 @@ private:
 #include "Z80GenPostLegalizeGICombiner.inc"
 #undef GET_GICOMBINER_IMPL
 
+class Z80PostLegalizerCombiner : public MachineFunctionPass {
+public:
+  static char ID;
+
+  Z80PostLegalizerCombiner();
+
+  StringRef getPassName() const override { return "Z80PostLegalizerCombiner"; }
+
+protected:
+  bool runOnMachineFunction(MachineFunction &MF) override;
+  void getAnalysisUsage(AnalysisUsage &AU) const override;
+
+private:
+  Z80PostLegalizerCombinerImplRuleConfig RuleConfig;
+};
+} // end anonymous namespace
+
 Z80PostLegalizerCombinerImpl::Z80PostLegalizerCombinerImpl(
     MachineFunction &MF, CombinerInfo &CInfo, GISelValueTracking &VT,
     GISelCSEInfo *CSEInfo,
@@ -118,29 +119,13 @@ Z80PostLegalizerCombinerImpl::Z80PostLegalizerCombinerImpl(
 {
 }
 
-class Z80PostLegalizerCombiner : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80PostLegalizerCombiner();
-
-  StringRef getPassName() const override { return "Z80PostLegalizerCombiner"; }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-  void getAnalysisUsage(AnalysisUsage &AU) const override;
-
-private:
-  Z80PostLegalizerCombinerImplRuleConfig RuleConfig;
-};
-} // end anonymous namespace
-
 void Z80PostLegalizerCombiner::getAnalysisUsage(AnalysisUsage &AU) const {
+  AU.addRequired<TargetPassConfig>();
   AU.setPreservesCFG();
   getSelectionDAGFallbackAnalysisUsage(AU);
   AU.addRequired<GISelValueTrackingAnalysisLegacy>();
   AU.addPreserved<GISelValueTrackingAnalysisLegacy>();
   AU.addRequired<MachineDominatorTreeWrapperPass>();
-  AU.addPreserved<MachineDominatorTreeWrapperPass>();
   AU.addRequired<GISelCSEAnalysisWrapperPass>();
   AU.addPreserved<GISelCSEAnalysisWrapperPass>();
   MachineFunctionPass::getAnalysisUsage(AU);
@@ -148,7 +133,7 @@ void Z80PostLegalizerCombiner::getAnalysisUsage(AnalysisUsage &AU) const {
 
 Z80PostLegalizerCombiner::Z80PostLegalizerCombiner() : MachineFunctionPass(ID) {
   if (!RuleConfig.parseCommandLineOption())
-    report_fatal_error("Invalid rule identifier");
+    reportFatalUsageError("Invalid rule identifier");
 }
 
 bool Z80PostLegalizerCombiner::runOnMachineFunction(MachineFunction &MF) {
@@ -166,10 +151,10 @@ bool Z80PostLegalizerCombiner::runOnMachineFunction(MachineFunction &MF) {
       &getAnalysis<GISelValueTrackingAnalysisLegacy>().get(MF);
   MachineDominatorTree *MDT =
       &getAnalysis<MachineDominatorTreeWrapperPass>().getDomTree();
+  TargetPassConfig *TPC = &getAnalysis<TargetPassConfig>();
   GISelCSEAnalysisWrapper &Wrapper =
       getAnalysis<GISelCSEAnalysisWrapperPass>().getCSEWrapper();
-  auto *CSEInfo =
-      &Wrapper.get(getStandardCSEConfigForOpt(MF.getTarget().getOptLevel()));
+  auto *CSEInfo = &Wrapper.get(TPC->getCSEConfig());
 
   CombinerInfo CInfo(/*AllowIllegalOps*/ true, /*ShouldLegalizeIllegal*/ false,
                      /*LegalizerInfo*/ nullptr, EnableOpt, F.hasOptSize(),
@@ -183,6 +168,7 @@ char Z80PostLegalizerCombiner::ID = 0;
 INITIALIZE_PASS_BEGIN(Z80PostLegalizerCombiner, DEBUG_TYPE,
                       "Combine Z80 MachineInstrs after legalization", false,
                       false)
+INITIALIZE_PASS_DEPENDENCY(TargetPassConfig)
 INITIALIZE_PASS_DEPENDENCY(GISelValueTrackingAnalysisLegacy)
 INITIALIZE_PASS_DEPENDENCY(GISelCSEAnalysisWrapperPass)
 INITIALIZE_PASS_END(Z80PostLegalizerCombiner, DEBUG_TYPE,
