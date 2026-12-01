@@ -304,7 +304,8 @@ def POP_IX : InstDD<"pop ix", 0xE1> { let Defs = [IX]; }
 def POP_IY : InstFD<"pop iy", 0xE1> { let Defs = [IY]; }
 
 // JP (IX) / JP (IY)
-let isBranch = true, isTerminator = true, isBarrier = true,
+let mayLoad = false, mayStore = false, hasSideEffects = false,
+    isBranch = true, isTerminator = true, isBarrier = true,
     isIndirectBranch = true in {
 def JP_IXind : InstDD<"jp (ix)", 0xE9> { let Uses = [IX]; }
 def JP_IYind : InstFD<"jp (iy)", 0xE9> { let Uses = [IY]; }

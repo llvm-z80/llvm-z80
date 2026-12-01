@@ -5,6 +5,7 @@ set(LLVM_TARGET_DEFINITIONS Z80.td)
 llvm_tablegen(Z80GenAsmMatcher.inc -gen-asm-matcher)
 llvm_tablegen(Z80GenAsmWriter.inc -gen-asm-writer)
 llvm_tablegen(Z80GenDisassemblerTables.inc -gen-disassembler)
+llvm_tablegen(Z80GenGlobalISel.inc -gen-global-isel)
 llvm_tablegen(Z80GenPreLegalizeGICombiner.inc -gen-global-isel-combiner
               -combiners="Z80PreLegalizerCombiner")
 llvm_tablegen(Z80GenPostLegalizeGICombiner.inc -gen-global-isel-combiner

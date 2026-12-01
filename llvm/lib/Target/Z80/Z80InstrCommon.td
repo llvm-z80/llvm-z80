@@ -234,8 +234,9 @@ def DAA : Inst8<"daa", 0x27> { let Uses = [A, F]; let Defs = [A, F]; }
 def CPL : Inst8<"cpl", 0x2F> { let Uses = [A]; let Defs = [A, F]; }
 def CCF : Inst8<"ccf", 0x3F> { let Uses = [F]; let Defs = [F]; }
 def SCF : Inst8<"scf", 0x37> { let Defs = [F]; }
-def NOP : Inst8<"nop", 0x00>;
 }
+let mayLoad = 0, mayStore = 0, hasSideEffects = 1 in
+def NOP : Inst8<"nop", 0x00>;
 def HALT : Inst8<"halt", 0x76>;
 def DI : Inst8<"di", 0xF3>;
 def EI : Inst8<"ei", 0xFB>;
@@ -391,7 +392,8 @@ def SET_b_HLind : BitOpHLind<"set", 0b11> { let Uses = [HL]; }
 //===----------------------------------------------------------------------===//
 
 // JP nn - Unconditional jump
-let isBranch = true, isTerminator = true, isBarrier = true in
+let mayLoad = false, mayStore = false, hasSideEffects = false,
+    isBranch = true, isTerminator = true, isBarrier = true in
 def JP_nn : Inst24<"jp", 0xC3, TargetMode>;
 
 // JP cc,nn
@@ -400,6 +402,9 @@ class JPcond<Z80CondCode cc> : Inst24<"jp " # cc.Name # ",",
   let isBranch = true;
   let isTerminator = true;
   let Uses = [F];
+  let mayLoad = false;
+  let mayStore = false;
+  let hasSideEffects = false;
 }
 
 // NZ/Z/NC/C only, shared with SM83
@@ -409,7 +414,8 @@ def JP_NC_nn : JPcond<CC_NC>;
 def JP_C_nn  : JPcond<CC_C>;
 
 // JR e - Relative jump
-let isBranch = true, isTerminator = true, isBarrier = true in
+let mayLoad = false, mayStore = false, hasSideEffects = false,
+    isBranch = true, isTerminator = true, isBarrier = true in
 def JR_e : Inst16<"jr", 0x18, RelativeMode>;
 
 // JR cc,e
@@ -418,6 +424,9 @@ class JRcond<Z80CondCode cc> : Inst16<"jr " # cc.Name # ",",
   let isBranch = true;
   let isTerminator = true;
   let Uses = [F];
+  let mayLoad = false;
+  let mayStore = false;
+  let hasSideEffects = false;
 }
 
 def JR_NZ_e : JRcond<CC_NZ>;
@@ -426,7 +435,8 @@ def JR_NC_e : JRcond<CC_NC>;
 def JR_C_e  : JRcond<CC_C>;
 
 // JP (HL) - Jump to address in HL
-let isBranch = true, isTerminator = true, isBarrier = true in
+let mayLoad = false, mayStore = false, hasSideEffects = false,
+    isBranch = true, isTerminator = true, isBarrier = true in
 def JP_HLind : Inst8<"jp (hl)", 0xE9> {
   let isIndirectBranch = true;
   let Uses = [HL];

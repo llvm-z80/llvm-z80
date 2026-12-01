@@ -76,7 +76,7 @@ def addr16 : addr16at<1>;
 def addr16at2 : addr16at<2>;
 
 // 16-bit absolute target for JP nn and CALL nn
-def target16 : Operand<i16> {
+def target16 : Operand<OtherVT> {
   let ParserMatchClass = ImmAsmOperand<"Addr16">;
   let EncoderMethod = "encodeImm<Z80::Addr16, 1>";
   let DecoderMethod = "decodeUImmOperand<16>";
