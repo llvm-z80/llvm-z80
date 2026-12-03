@@ -59,7 +59,7 @@ def narrow_add_of_regs : narrow_binop_of_regs<G_ADD>;
 def narrow_sub_of_regs : narrow_binop_of_regs<G_SUB>;
 def narrow_mul_of_regs : narrow_binop_of_regs<G_MUL>;
 
-// mul x, y -> zext (mul (trunc x), (trunc y)), 
+// mul x, y -> zext (mul (trunc x), (trunc y)),
 // for a product that fits in a register pair
 def narrow_small_mul : GICombineRule<
   (defs root:$dst),
