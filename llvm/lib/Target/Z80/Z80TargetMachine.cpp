@@ -52,7 +52,6 @@
 #include "Z80NonReentrant.h"
 #include "Z80PreEmitPeephole.h"
 #include "Z80PushPopSpills.h"
-#include "Z80ShiftRotateChain.h"
 #include "Z80StaticFrameAlloc.h"
 #include "Z80TargetObjectFile.h"
 #include "Z80TargetTransformInfo.h"

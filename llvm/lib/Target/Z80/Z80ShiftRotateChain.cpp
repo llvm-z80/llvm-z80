@@ -1,65 +1,52 @@
-//===-- Z80ShiftRotateChain.cpp - Z80 Shift/Rotate Chaining ---------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-/// \file Z80 shift/rotate chaining pass.
 ///
-/// Z80 has no barrel shifter — shifts and rotates are implemented by repeating
-/// a 1-bit operation N times (e.g. SLA A executed 5 times for x << 5).  This
-/// makes the cost O(N) in the shift amount, unlike most targets where it is
-/// O(1).
+/// \file
+/// Chains shifts and rotates of the same value by constant amounts.
 ///
-/// When the same base value is shifted by different constant amounts with the
-/// same opcode, the later shift can reuse the result of the earlier one:
+/// Z80 shifts a single bit per instruction, so a shift by n takes n steps. When
+/// a value is shifted by several amounts, each shift continues from the next
+/// smaller shift:
 ///
-///   Before:                          After:
-///   %a = G_SHL %x, 3   (3 iters)    %a = G_SHL %x, 3   (3 iters)
-///   %b = G_SHL %x, 5   (5 iters)    %b = G_SHL %a, 2   (2 iters)
-///                       total: 8                         total: 5
+///   %a = G_SHL %x, 3          %a = G_SHL %x, 3
+///   %b = G_SHL %x, 5    ->    %b = G_SHL %a, 2
 ///
-/// Algorithm:
-///   1. Collect: for each vreg, gather all constant-amount shift/rotate users
-///      of the same opcode (G_SHL, G_ASHR, G_LSHR, G_ROTL, G_ROTR).
-///   2. Sort: group by opcode, then by amount ascending.
-///   3. Chain: rewrite each shift to use the previous one's result, with the
-///      amount reduced by the difference.
-///   4. Dominance: if the previous shift doesn't dominate the current one,
-///      move it (and its constant operand) to the nearest common dominator.
-///
-/// Only constant shift amounts are handled.  Variable amounts would require
-/// runtime subtraction and are rarely chainable in practice.
-///
-/// Note: the standard combiner's shift_immed_chain does the OPPOSITE — it
-/// merges chained shifts into one (SHL(SHL(x,3),2) → SHL(x,5)).  Both
-/// transforms are correct; this pass runs after the combiner and creates
-/// chains that are beneficial for Z80's linear-cost shift model.
+/// shift_immed_chain in the combiner folds such chains back into a single
+/// shift, so this pass should run after the combiner.
 ///
 /// Based on MOSShiftRotateChain from LLVM-MOS.
-//
+///
 //===----------------------------------------------------------------------===//
 
-#include "Z80ShiftRotateChain.h"
-
-#include "MCTargetDesc/Z80MCTargetDesc.h"
 #include "Z80.h"
 #include "llvm/ADT/IndexedMap.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/GlobalISel/Utils.h"
 #include "llvm/CodeGen/MachineDominators.h"
+#include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
+#include "llvm/CodeGen/TargetOpcodes.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
+#include "llvm/Pass.h"
+#include "llvm/Support/Debug.h"
+#include <optional>
+#include <utility>
 
 #define DEBUG_TYPE "z80-shift-rotate-chain"
 
 STATISTIC(NumShiftsChained,
-          "Number of shifts rewritten to chain off a shorter one");
+          "Number of shifts rewritten to chain off a shorter shift");
 
 using namespace llvm;
 
@@ -69,161 +56,141 @@ class Z80ShiftRotateChain : public MachineFunctionPass {
 public:
   static char ID;
 
-  Z80ShiftRotateChain() : MachineFunctionPass(ID) {
-    llvm::initializeZ80ShiftRotateChainPass(*PassRegistry::getPassRegistry());
-  }
+  Z80ShiftRotateChain() : MachineFunctionPass(ID) {}
 
+protected:
   void getAnalysisUsage(AnalysisUsage &AU) const override {
-    MachineFunctionPass::getAnalysisUsage(AU);
+    AU.setPreservesCFG();
     AU.addRequired<MachineDominatorTreeWrapperPass>();
-    AU.addPreserved<MachineDominatorTreeWrapperPass>();
+    MachineFunctionPass::getAnalysisUsage(AU);
   }
 
   MachineFunctionProperties getRequiredProperties() const override {
-    return MachineFunctionProperties().set(
-        MachineFunctionProperties::Property::IsSSA);
+    return MachineFunctionProperties().setIsSSA();
   }
 
   bool runOnMachineFunction(MachineFunction &MF) override;
-
-private:
-  // Move PrevMI and the values it depends on up the dominance tree until it
-  // dominates MI, all the way up to base.
-  void ensureDominates(const MachineInstr &Base, MachineInstr &PrevMI,
-                       MachineInstr &MI) const;
 };
+} // end anonymous namespace
+
+// Move PrevMI and the values it depends on up the dominance tree until it
+// dominates MI, all the way up to base.
+static void ensureDominates(MachineDominatorTree &MDT, Register Base,
+                            MachineInstr &PrevMI, MachineInstr &MI) {
+  if (MDT.dominates(&PrevMI, &MI))
+    return;
+
+  MachineBasicBlock *MBB =
+      MDT.findNearestCommonDominator(PrevMI.getParent(), MI.getParent());
+  MachineBasicBlock::iterator InsertPt =
+      MBB == MI.getParent() ? MI.getIterator() : MBB->getFirstTerminator();
+  if (MBB != PrevMI.getParent())
+    PrevMI.setDebugLoc(DebugLoc::getDropped());
+  MBB->splice(InsertPt, PrevMI.getParent(), PrevMI.getIterator());
+
+  const MachineRegisterInfo &MRI = PrevMI.getMF()->getRegInfo();
+  MachineInstr &AmountMI = *MRI.getUniqueVRegDef(PrevMI.getOperand(2).getReg());
+  if (!MDT.dominates(&AmountMI, &PrevMI))
+    MBB->splice(PrevMI.getIterator(), AmountMI.getParent(),
+                AmountMI.getIterator());
+
+  Register ImmBase = PrevMI.getOperand(1).getReg();
+  if (ImmBase != Base)
+    ensureDominates(MDT, Base, *MRI.getUniqueVRegDef(ImmBase), PrevMI);
+}
 
 bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
   struct ChainEntry {
-    Register R;
-    unsigned Opcode;
+    MachineInstr *MI;
     unsigned Amount;
   };
-  typedef SmallVector<ChainEntry> Chain;
+  using Chain = SmallVector<ChainEntry>;
   IndexedMap<Chain, VirtReg2IndexFunctor> Chains;
 
   LLVM_DEBUG(dbgs() << "\n\nChaining shifts and rotates in: " << MF.getName()
                     << "\n\n");
 
   const MachineRegisterInfo &MRI = MF.getRegInfo();
+  MachineDominatorTree &MDT =
+      getAnalysis<MachineDominatorTreeWrapperPass>().getDomTree();
 
   Chains.resize(MRI.getNumVirtRegs());
   for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
-    Register R = Register::index2VirtReg(I);
-    MachineInstr *MI = MRI.getUniqueVRegDef(R);
-    if (!MI)
+    MachineInstr *MI = MRI.getUniqueVRegDef(Register::index2VirtReg(I));
+    if (!MI || !MDT.isReachableFromEntry(MI->getParent()))
       continue;
 
-    unsigned Opcode = MI->getOpcode();
-    switch (Opcode) {
-    case Z80::G_SHL:
-    case Z80::G_ASHR:
-    case Z80::G_LSHR:
-    case Z80::G_ROTL:
-    case Z80::G_ROTR:
+    switch (MI->getOpcode()) {
+    case TargetOpcode::G_SHL:
+    case TargetOpcode::G_ASHR:
+    case TargetOpcode::G_LSHR:
+    case TargetOpcode::G_ROTL:
+    case TargetOpcode::G_ROTR:
       break;
     default:
       continue;
     }
 
-    Register LHS = MI->getOperand(1).getReg();
-    Register RHS = MI->getOperand(2).getReg();
-    auto RHSConst = getIConstantVRegValWithLookThrough(RHS, MRI);
-    if (!RHSConst)
+    std::optional<APInt> Amount =
+        getIConstantVRegVal(MI->getOperand(2).getReg(), MRI);
+    if (!Amount)
       continue;
-    unsigned RHSValue = RHSConst->Value.getZExtValue();
-    Chains[LHS].push_back({R, Opcode, RHSValue});
-  }
-
-  for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
-    Register R = Register::index2VirtReg(I);
-
-    llvm::sort(Chains[R], [](const ChainEntry &L, const ChainEntry &R) {
-      if (L.Opcode < R.Opcode)
-        return true;
-      if (L.Opcode > R.Opcode)
-        return false;
-      return L.Amount < R.Amount;
-    });
-
-    LLVM_DEBUG({
-      if (!Chains[R].empty()) {
-        const TargetInstrInfo &TII = *MF.getSubtarget().getInstrInfo();
-        dbgs() << "Creating chain for " << printReg(R) << ":\n";
-        for (const ChainEntry &C : Chains[R]) {
-          dbgs() << printReg(C.R) << " := " << TII.getName(C.Opcode) << ' '
-                 << C.Amount << '\n';
-        }
-        dbgs() << '\n';
-      }
-    });
+    Chains[MI->getOperand(1).getReg()].push_back(
+        {MI, unsigned(Amount->getZExtValue())});
   }
 
   bool Changed = false;
   for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
-    Register R = Register::index2VirtReg(I);
-    if (Chains[R].empty())
+    Register Base = Register::index2VirtReg(I);
+    Chain &C = Chains[Base];
+    if (C.empty())
       continue;
 
-    for (unsigned J = 0, JE = Chains[R].size(); J != JE; ++J) {
-      ChainEntry &C = Chains[R][J];
-      if (!J || C.Opcode != Chains[R][J - 1].Opcode)
+    llvm::sort(C, [](const ChainEntry &A, const ChainEntry &B) {
+      return std::pair(A.MI->getOpcode(), A.Amount) <
+             std::pair(B.MI->getOpcode(), B.Amount);
+    });
+
+    LLVM_DEBUG({
+      const TargetInstrInfo &TII = *MF.getSubtarget().getInstrInfo();
+      dbgs() << "Creating chain for " << printReg(Base) << ":\n";
+      for (const ChainEntry &Entry : C)
+        dbgs() << printReg(Entry.MI->getOperand(0).getReg())
+               << " := " << TII.getName(Entry.MI->getOpcode()) << ' '
+               << Entry.Amount << '\n';
+      dbgs() << '\n';
+    });
+
+    for (unsigned J = 1, JE = C.size(); J != JE; ++J) {
+      MachineInstr &PrevMI = *C[J - 1].MI;
+      MachineInstr &MI = *C[J].MI;
+      unsigned PrevAmount = C[J - 1].Amount;
+      unsigned Amount = C[J].Amount;
+      if (MI.getOpcode() != PrevMI.getOpcode() ||
+          (Amount / 8 != PrevAmount / 8 &&
+           (Amount % 8 == 0 || Amount % 8 != PrevAmount % 8)))
         continue;
-      ChainEntry &Prev = Chains[R][J - 1];
 
-      MachineInstr &MI = *MRI.getUniqueVRegDef(C.R);
-      MachineInstr &PrevMI = *MRI.getUniqueVRegDef(Prev.R);
-
-      ensureDominates(*MRI.getUniqueVRegDef(R), PrevMI, MI);
+      ensureDominates(MDT, Base, PrevMI, MI);
 
       ++NumShiftsChained;
       Changed = true;
       MI.getOperand(1).setReg(PrevMI.getOperand(0).getReg());
       MachineIRBuilder B(MI);
       MI.getOperand(2).setReg(
-          B.buildConstant(MRI.getType(C.R), C.Amount - Prev.Amount).getReg(0));
+          B.buildConstant(MRI.getType(MI.getOperand(0).getReg()),
+                          Amount - PrevAmount)
+              .getReg(0));
     }
   }
   return Changed;
 }
-
-void Z80ShiftRotateChain::ensureDominates(const MachineInstr &Base,
-                                          MachineInstr &PrevMI,
-                                          MachineInstr &MI) const {
-  auto &MDT = getAnalysis<MachineDominatorTreeWrapperPass>().getDomTree();
-  if (MDT.dominates(&PrevMI, &MI))
-    return;
-
-  const auto &MRI = PrevMI.getParent()->getParent()->getRegInfo();
-
-  MachineBasicBlock *MBB;
-  MachineBasicBlock::iterator InsertPt;
-  if (MDT.dominates(&MI, &PrevMI)) {
-    MBB = MI.getParent();
-    InsertPt = MI;
-  } else {
-    MBB = MDT.findNearestCommonDominator(PrevMI.getParent(), MI.getParent());
-    InsertPt = MBB->getFirstTerminator();
-  }
-
-  MBB->insert(InsertPt, PrevMI.removeFromParent());
-  PrevMI.setDebugLoc(MBB->findDebugLoc(InsertPt));
-  MachineInstr &AmountMI = *MRI.getUniqueVRegDef(PrevMI.getOperand(2).getReg());
-  if (!MDT.dominates(&AmountMI, &PrevMI))
-    MBB->insert(PrevMI, AmountMI.removeFromParent());
-
-  MachineInstr &ImmBase = *MRI.getUniqueVRegDef(PrevMI.getOperand(1).getReg());
-  if (&ImmBase != &Base)
-    ensureDominates(Base, ImmBase, PrevMI);
-}
-
-} // namespace
 
 char Z80ShiftRotateChain::ID = 0;
 
 INITIALIZE_PASS(Z80ShiftRotateChain, DEBUG_TYPE, "Z80 Shift/Rotate Chaining",
                 false, false)
 
-MachineFunctionPass *llvm::createZ80ShiftRotateChainPass() {
+FunctionPass *llvm::createZ80ShiftRotateChainPass() {
   return new Z80ShiftRotateChain();
 }
