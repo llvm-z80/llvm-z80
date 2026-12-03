@@ -3,7 +3,7 @@
 ; RUN: llc -mtriple=sm83 -O2 -verify-machineinstrs < %s | FileCheck %s --check-prefix=SM83
 ; RUN: opt -strip-debug < %s | llc -mtriple=sm83 -O2 | FileCheck %s --check-prefix=SM83
 ;
-; Spill slots accessed in stack order within one block become PUSH and POP.
+; Spill slots accessed in stack order become PUSH and POP.
 ; The function is left without a frame. Frame accesses under a push are
 ; shifted by the bytes pushed. Debug information does not change the code.
 

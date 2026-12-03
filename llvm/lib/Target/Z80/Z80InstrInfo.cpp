@@ -544,12 +544,13 @@ int Z80InstrInfo::getSPAdjust(const MachineInstr &MI) const {
 
 int Z80InstrInfo::getSpillPushDepth(
     MachineBasicBlock::const_iterator MI) const {
-  if (!MI->getMF()->getInfo<Z80FunctionInfo>()->HasSpillPush)
+  const auto *FuncInfo = MI->getMF()->getInfo<Z80FunctionInfo>();
+  if (!FuncInfo->HasSpillPush)
     return 0;
 
-  int Depth = 0;
-  for (MachineBasicBlock::const_iterator I = MI->getParent()->begin(); I != MI;
-       ++I)
+  const MachineBasicBlock &MBB = *MI->getParent();
+  int Depth = FuncInfo->SpillPushDepthOnEntry.lookup(&MBB);
+  for (MachineBasicBlock::const_iterator I = MBB.begin(); I != MI; ++I)
     if (I->getOpcode() == Z80::SPILL_PUSH)
       Depth += 2;
     else if (I->getOpcode() == Z80::SPILL_POP)

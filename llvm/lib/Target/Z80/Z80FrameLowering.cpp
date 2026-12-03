@@ -16,6 +16,7 @@
 
 #include "Z80FrameLowering.h"
 
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/SmallSet.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
@@ -218,6 +219,49 @@ void Z80FrameLowering::processFunctionBeforeFrameIndicesReplaced(
       return MI.getOpcode() == Z80::SPILL_PUSH;
     });
   });
+
+  // Record the SPILL_PUSH bytes on the stack at each block entry.
+  if (FuncInfo->HasSpillPush) {
+    unsigned NumBlocks = MF.getNumBlockIDs();
+    DenseMap<const MachineBasicBlock *, int> &Incoming =
+        FuncInfo->SpillPushDepthOnEntry;
+    Incoming.clear();
+    SmallVector<int, 8> Outgoing(NumBlocks, 0);
+    BitVector Processed(NumBlocks);
+    SmallVector<MachineBasicBlock *, 4> Stack;
+    Stack.push_back(&MF.front());
+    do {
+      MachineBasicBlock *Current = Stack.pop_back_val();
+      unsigned N = Current->getNumber();
+      Outgoing[N] = Incoming.lookup(Current);
+      for (const MachineInstr &MI : *Current) {
+        if (MI.getOpcode() == Z80::SPILL_PUSH)
+          Outgoing[N] += 2;
+        else if (MI.getOpcode() == Z80::SPILL_POP)
+          Outgoing[N] -= 2;
+      }
+      Processed.set(N);
+      for (MachineBasicBlock *Succ : Current->successors()) {
+        if (!Processed.test(Succ->getNumber())) {
+          Incoming[Succ] = Outgoing[N];
+          Stack.push_back(Succ);
+        }
+      }
+    } while (!Stack.empty());
+
+#ifndef NDEBUG
+    for (MachineBasicBlock &MBB : MF) {
+      unsigned N = MBB.getNumber();
+      if (!Processed.test(N))
+        continue;
+      assert((!MBB.isReturnBlock() || Outgoing[N] == 0) &&
+             "A return block ends with SPILL_PUSH bytes on the stack");
+      for (MachineBasicBlock *Succ : MBB.successors())
+        assert(Incoming.lookup(Succ) == Outgoing[N] &&
+               "SPILL_PUSH depth on entry differs between predecessors");
+    }
+#endif
+  }
 
   // IX does not move with SPILL_PUSH.
   if (!FuncInfo->HasSpillPush || hasFP(MF))

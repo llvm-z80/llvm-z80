@@ -1,8 +1,8 @@
 # RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=prolog-epilog %s -o - | FileCheck %s
 #
 # SPAdj does not count SPILL_PUSH and SPILL_POP. eliminateFrameIndex and the
-# debug value fixup count the pseudos before an SP-relative access in the same
-# block, inside call sequences too.
+# debug value fixup count the pseudos before an SP-relative access, in
+# predecessor blocks and inside call sequences too.
 
 --- |
   define void @under_push() { ret void }
@@ -33,10 +33,12 @@
 # after the pop.
 # CHECK-LABEL: name: under_push
 # CHECK:       SPILL_PUSH killed $de
-# CHECK-NEXT:  $hl = LD_rr_nn 4
+# CHECK:       bb.1:
+# CHECK:       $hl = LD_rr_nn 4
 # CHECK-NEXT:  ADD_HL_SP
 # CHECK-NEXT:  $c = LD_r_HLind
-# CHECK-NEXT:  $de = SPILL_POP
+# CHECK:       bb.2:
+# CHECK:       $de = SPILL_POP
 # CHECK-NEXT:  $hl = LD_rr_nn 2
 # CHECK-NEXT:  ADD_HL_SP
 # CHECK-NEXT:  $b = LD_r_HLind
@@ -46,9 +48,19 @@ fixedStack:
   - { id: 0, offset: 2, size: 1, alignment: 1, isImmutable: true }
 body:             |
   bb.0:
-    liveins: $de
+    liveins: $b, $de
     SPILL_PUSH killed $de
+    JP_nn %bb.1
+
+  bb.1:
+    liveins: $b
     $c = RELOAD_GR8 %fixed-stack.0, 0 :: (load (s8) from %fixed-stack.0)
+    $b = DEC_r killed $b, implicit-def $f
+    JP_NZ_nn %bb.1, implicit $f
+    JP_nn %bb.2
+
+  bb.2:
+    liveins: $c
     $de = SPILL_POP
     $b = RELOAD_GR8 %fixed-stack.0, 0 :: (load (s8) from %fixed-stack.0)
     RET implicit $bc, implicit $de
@@ -86,6 +98,7 @@ body:             |
 # CHECK-LABEL: name: debug_under_push
 # CHECK:       DBG_VALUE $sp, 0, !{{[0-9]+}}, !DIExpression(),
 # CHECK-NEXT:  SPILL_PUSH killed $de
+# CHECK:       bb.1:
 # CHECK-NEXT:  DBG_VALUE $sp, 0, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 2),
 # CHECK-NEXT:  DBG_VALUE $noreg, $noreg, !{{[0-9]+}}, !DIExpression(),
 name:            debug_under_push
@@ -98,6 +111,9 @@ body:             |
     SPILL_GR16 killed $hl, %stack.0, 0 :: (store (s16) into %stack.0, align 1)
     DBG_VALUE %stack.0, 0, !6, !DIExpression(), debug-location !8
     SPILL_PUSH killed $de
+    JP_nn %bb.1
+
+  bb.1:
     DBG_VALUE %stack.0, 0, !6, !DIExpression(), debug-location !8
     DBG_VALUE %stack.0, $noreg, !6, !DIExpression(), debug-location !8
     $de = SPILL_POP
