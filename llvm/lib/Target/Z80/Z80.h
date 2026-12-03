@@ -20,6 +20,7 @@
 namespace llvm {
 
 FunctionPass *createZ80PreLegalizerCombiner();
+FunctionPass *createZ80ShiftRotateChainPass();
 FunctionPass *createZ80PostLegalizerCombiner();
 
 void initializeZ80AccumulatorCopiesPass(PassRegistry &);

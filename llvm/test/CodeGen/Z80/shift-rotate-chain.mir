@@ -1,0 +1,138 @@
+# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-shift-rotate-chain %s -o - | FileCheck %s
+#
+# Shifts of the same value by constant amounts continue from the next smaller
+# shift of the same kind when both amounts are in the same byte. The smaller
+# shift is moved up to a point that dominates the larger shift if needed.
+# Only G_CONSTANT amounts are chained.
+
+---
+# CHECK-LABEL: name: chain
+# CHECK:      %3:_(s16) = G_SHL %0, %1(s16)
+# CHECK-NEXT: %6:_(s16) = G_CONSTANT i16 2
+# CHECK-NEXT: %4:_(s16) = G_SHL %3, %6(s16)
+name:            chain
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s16) = G_CONSTANT i16 3
+    %2:_(s16) = G_CONSTANT i16 5
+    %3:_(s16) = G_SHL %0, %1(s16)
+    %4:_(s16) = G_SHL %0, %2(s16)
+    %5:_(s16) = G_XOR %3, %4
+    $hl = COPY %5(s16)
+    RET implicit $hl
+...
+---
+# CHECK-LABEL: name: byte_boundary
+# CHECK:      %4:_(s16) = G_LSHR %0, %1(s16)
+# CHECK-NEXT: %5:_(s16) = G_LSHR %0, %2(s16)
+# CHECK-NEXT: %9:_(s16) = G_CONSTANT i16 2
+# CHECK-NEXT: %6:_(s16) = G_LSHR %5, %9(s16)
+name:            byte_boundary
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s16) = G_CONSTANT i16 3
+    %2:_(s16) = G_CONSTANT i16 8
+    %3:_(s16) = G_CONSTANT i16 10
+    %4:_(s16) = G_LSHR %0, %1(s16)
+    %5:_(s16) = G_LSHR %0, %2(s16)
+    %6:_(s16) = G_LSHR %0, %3(s16)
+    %7:_(s16) = G_XOR %4, %5
+    %8:_(s16) = G_XOR %7, %6
+    $hl = COPY %8(s16)
+    RET implicit $hl
+...
+---
+# CHECK-LABEL: name: different_kinds
+# CHECK:      %3:_(s16) = G_SHL %0, %1(s16)
+# CHECK-NEXT: %4:_(s16) = G_ASHR %0, %2(s16)
+name:            different_kinds
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s16) = G_CONSTANT i16 3
+    %2:_(s16) = G_CONSTANT i16 5
+    %3:_(s16) = G_SHL %0, %1(s16)
+    %4:_(s16) = G_ASHR %0, %2(s16)
+    %5:_(s16) = G_XOR %3, %4
+    $hl = COPY %5(s16)
+    RET implicit $hl
+...
+---
+# CHECK-LABEL: name: larger_first
+# CHECK:      %3:_(s16) = G_CONSTANT i16 3
+# CHECK-NEXT: %4:_(s16) = G_SHL %0, %3(s16)
+# CHECK-NEXT: %6:_(s16) = G_CONSTANT i16 2
+# CHECK-NEXT: %2:_(s16) = G_SHL %4, %6(s16)
+name:            larger_first
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s16) = G_CONSTANT i16 5
+    %2:_(s16) = G_SHL %0, %1(s16)
+    %3:_(s16) = G_CONSTANT i16 3
+    %4:_(s16) = G_SHL %0, %3(s16)
+    %5:_(s16) = G_XOR %2, %4
+    $hl = COPY %5(s16)
+    RET implicit $hl
+...
+---
+# CHECK-LABEL: name: branches
+# CHECK:      bb.0:
+# CHECK:      %3:_(s16) = G_CONSTANT i16 3
+# CHECK-NEXT: %4:_(s16) = G_SHL %0, %3(s16)
+# CHECK-NEXT: G_BRCOND
+# CHECK:      bb.2:
+# CHECK:      %6:_(s16) = G_SHL %4, %7(s16)
+name:            branches
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $a, $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s8) = COPY $a
+    %2:_(s1) = G_TRUNC %1(s8)
+    G_BRCOND %2(s1), %bb.1
+    G_BR %bb.2
+
+  bb.1:
+    %3:_(s16) = G_CONSTANT i16 3
+    %4:_(s16) = G_SHL %0, %3(s16)
+    $hl = COPY %4(s16)
+    RET implicit $hl
+
+  bb.2:
+    %5:_(s16) = G_CONSTANT i16 5
+    %6:_(s16) = G_SHL %0, %5(s16)
+    $hl = COPY %6(s16)
+    RET implicit $hl
+...
+---
+# CHECK-LABEL: name: amount_through_zext
+# CHECK:      %2:_(s16) = G_SHL %0, %1(s16)
+# CHECK:      %5:_(s16) = G_SHL %0, %4(s16)
+name:            amount_through_zext
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl
+    %0:_(s16) = COPY $hl
+    %1:_(s16) = G_CONSTANT i16 5
+    %2:_(s16) = G_SHL %0, %1(s16)
+    %3:_(s8) = G_CONSTANT i8 3
+    %4:_(s16) = G_ZEXT %3(s8)
+    %5:_(s16) = G_SHL %0, %4(s16)
+    %6:_(s16) = G_XOR %2, %5
+    $hl = COPY %6(s16)
+    RET implicit $hl
+...
