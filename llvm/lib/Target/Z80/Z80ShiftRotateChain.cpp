@@ -117,7 +117,7 @@ bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
   Chains.resize(MRI.getNumVirtRegs());
   for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
     MachineInstr *MI = MRI.getUniqueVRegDef(Register::index2VirtReg(I));
-    if (!MI)
+    if (!MI || !MDT.isReachableFromEntry(MI->getParent()))
       continue;
 
     switch (MI->getOpcode()) {
@@ -166,7 +166,9 @@ bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
       MachineInstr &MI = *C[J].MI;
       unsigned PrevAmount = C[J - 1].Amount;
       unsigned Amount = C[J].Amount;
-      if (MI.getOpcode() != PrevMI.getOpcode() || Amount / 8 != PrevAmount / 8)
+      if (MI.getOpcode() != PrevMI.getOpcode() ||
+          (Amount / 8 != PrevAmount / 8 &&
+           (Amount % 8 == 0 || Amount % 8 != PrevAmount % 8)))
         continue;
 
       ensureDominates(MDT, Base, PrevMI, MI);
