@@ -1,8 +1,8 @@
 # RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=prolog-epilog %s -o - | FileCheck %s
 #
 # SPAdj does not count SPILL_PUSH and SPILL_POP. eliminateFrameIndex and the
-# debug value fixup count the pseudos before an SP-relative access in the same
-# block, inside call sequences too.
+# debug value fixup count the pseudos before an SP-relative access, inside call
+# sequences too.
 
 --- |
   define void @under_push() { ret void }

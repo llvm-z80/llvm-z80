@@ -1,8 +1,7 @@
 # RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-push-pop-spills %s -o - \
 # RUN:   | FileCheck %s
 #
-# Spill slots accessed in stack order within one block become SPILL_PUSH and
-# SPILL_POP.
+# Spill slots accessed in stack order become SPILL_PUSH and SPILL_POP.
 
 --- |
   define void @reorder_reloads() { ret void }
@@ -234,8 +233,8 @@ body: |
 ...
 ---
 # CHECK-LABEL: name: other_block
-# CHECK:       SPILL_GR16 $hl, %stack.0, 0
-# CHECK:       RELOAD_GR16 %stack.0, 0
+# CHECK:       SPILL_PUSH $hl
+# CHECK:       $de = SPILL_POP
 name: other_block
 tracksRegLiveness: true
 stack:

@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Replaces 16-bit spill slots used in stack order within one basic block with
-// SPILL_PUSH and SPILL_POP.
+// Replaces 16-bit spill slots used in stack order with SPILL_PUSH and
+// SPILL_POP.
 //
 // This replacement makes spills smaller and faster. A 16-bit spill and reload
 // through SP or IX take 12 to 14 bytes. PUSH and POP take 2 bytes.
@@ -16,8 +16,10 @@
 
 #include "Z80PushPopSpills.h"
 #include "MCTargetDesc/Z80MCTargetDesc.h"
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
@@ -69,15 +71,18 @@ private:
   const TargetRegisterInfo *TRI = nullptr;
   MachineFrameInfo *MFI = nullptr;
   SlotIndexes *SI = nullptr;
+  SmallVector<BitVector, 8> LiveOuts;
 
   void moveBefore(MachineBasicBlock &MBB, MachineBasicBlock::iterator Pt,
                   MachineInstr &MI);
 
-  void collectCandidates(MachineFunction &MF,
-                         DenseMap<MachineBasicBlock *, SlotSet> &Cands);
+  void collectCandidates(MachineFunction &MF, SlotSet &Cands);
   void orderSpills(MachineBasicBlock &MBB, const SlotSet &Cands);
-  bool matchStackOrder(MachineBasicBlock &MBB, const SlotSet &Cands,
+  bool matchStackOrder(MachineFunction &MF, const SlotSet &Cands,
                        SlotSet &Failed);
+  bool matchStackOrder(MachineBasicBlock &MBB, const SlotSet &Cands,
+                       ArrayRef<int> EntrySlots,
+                       SmallVectorImpl<int> &ExitSlots, SlotSet &Failed);
   void rewrite(MachineBasicBlock &MBB, const SlotSet &Cands);
 };
 
@@ -127,14 +132,18 @@ static bool isPlainAccess(const MachineInstr &MI) {
   return (isSpill(MI) || isReload(MI)) && MI.getOperand(2).getImm() == 0;
 }
 
-void Z80PushPopSpills::collectCandidates(
-    MachineFunction &MF, DenseMap<MachineBasicBlock *, SlotSet> &Cands) {
-  DenseMap<int, MachineBasicBlock *> Home;
-  DenseMap<int, unsigned> NumSpills;
-  DenseMap<int, unsigned> NumReloads;
-  SlotSet Rejected;
+void Z80PushPopSpills::collectCandidates(MachineFunction &MF, SlotSet &Cands) {
+  unsigned NumObjects = MFI->getObjectIndexEnd();
+  unsigned NumBlocks = MF.getNumBlockIDs();
+  BitVector SeenSpills(NumObjects);
+  BitVector LiveAfterSpill(NumObjects);
+  BitVector Rejected(NumObjects);
+  SmallVector<BitVector, 8> Spilled(NumBlocks, BitVector(NumObjects));
+  SmallVector<BitVector, 8> LiveIns(NumBlocks, BitVector(NumObjects));
+  LiveOuts.assign(NumBlocks, BitVector(NumObjects));
 
   for (MachineBasicBlock &MBB : MF) {
+    unsigned N = MBB.getNumber();
     for (MachineInstr &MI : MBB) {
       // A debug value in a replaced slot is dropped after the rewrite.
       if (MI.isDebugInstr())
@@ -145,34 +154,55 @@ void Z80PushPopSpills::collectCandidates(
         int FI = MO.getIndex();
         if (FI < 0 || !MFI->isSpillSlotObjectIndex(FI))
           continue;
-        auto [It, Inserted] = Home.try_emplace(FI, &MBB);
-        if (!Inserted && It->second != &MBB)
-          Rejected.insert(FI);
-        if (!isPlainAccess(MI))
-          Rejected.insert(FI);
-        else if (isSpill(MI))
-          ++NumSpills[FI];
-        else
-          ++NumReloads[FI];
+        if (!isPlainAccess(MI)) {
+          Rejected.set(FI);
+        } else if (isSpill(MI)) {
+          if (SeenSpills.test(FI))
+            Rejected.set(FI);
+          SeenSpills.set(FI);
+          Spilled[N].set(FI);
+        } else if (Spilled[N].test(FI)) {
+          LiveAfterSpill.set(FI);
+        } else {
+          LiveIns[N].set(FI);
+        }
       }
     }
   }
 
-  for (auto [FI, MBB] : Home)
-    if (!Rejected.count(FI) && MFI->getObjectSize(FI) == 2 &&
-        NumSpills.lookup(FI) == 1 && NumReloads.lookup(FI) > 0)
-      Cands[MBB].insert(FI);
-
-  // The spill must precede every reload.
-  for (auto &[MBB, Slots] : Cands) {
-    SlotSet Stored;
-    for (MachineInstr &MI : *MBB) {
-      if (isSpill(MI))
-        Stored.insert(accessSlot(MI));
-      else if (isReload(MI) && !Stored.count(accessSlot(MI)))
-        Slots.erase(accessSlot(MI));
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (MachineBasicBlock *MBB : post_order(&MF)) {
+      unsigned N = MBB->getNumber();
+      for (MachineBasicBlock *Succ : MBB->successors())
+        LiveOuts[N] |= LiveIns[Succ->getNumber()];
+      BitVector LiveIn = LiveOuts[N];
+      LiveIn.reset(Spilled[N]);
+      if (!LiveIn.subsetOf(LiveIns[N])) {
+        LiveIns[N] |= LiveIn;
+        Changed = true;
+      }
     }
   }
+
+  // The spill must precede every reload on every path.
+  Rejected |= LiveIns[MF.front().getNumber()];
+  for (MachineBasicBlock *MBB : post_order(&MF)) {
+    unsigned N = MBB->getNumber();
+    BitVector SpilledLiveOut = Spilled[N];
+    SpilledLiveOut &= LiveOuts[N];
+    LiveAfterSpill |= SpilledLiveOut;
+    // A slot dead on entry to one successor would need a pop on that edge.
+    for (MachineBasicBlock *Succ : MBB->successors()) {
+      BitVector Dead = LiveOuts[N];
+      Dead.reset(LiveIns[Succ->getNumber()]);
+      Rejected |= Dead;
+    }
+  }
+
+  LiveAfterSpill.reset(Rejected);
+  for (unsigned FI : LiveAfterSpill.set_bits())
+    Cands.insert(FI);
 }
 
 void Z80PushPopSpills::orderSpills(MachineBasicBlock &MBB,
@@ -236,12 +266,48 @@ void Z80PushPopSpills::orderSpills(MachineBasicBlock &MBB,
   Flush(MBB.end());
 }
 
-/// Simulates the stack through \p MBB and reorders adjacent reloads to match
-/// the stack. Slots that are not in stack order go into \p Failed. Returns
-/// true if every candidate is in stack order.
-bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
+/// Simulates the stack through every block in reverse post order. Each block
+/// starts from the stack of a predecessor. The slots on a stack that differs
+/// between predecessors go into \p Failed. Returns true if every candidate is
+/// in stack order.
+bool Z80PushPopSpills::matchStackOrder(MachineFunction &MF,
                                        const SlotSet &Cands, SlotSet &Failed) {
+  DenseMap<const MachineBasicBlock *, SmallVector<int, 4>> EntrySlots;
+  DenseMap<const MachineBasicBlock *, SmallVector<int, 4>> ExitSlots;
+  ReversePostOrderTraversal<MachineFunction *> RPOT(&MF);
+  for (MachineBasicBlock *MBB : RPOT) {
+    SmallVector<int, 4> &EntryStack = EntrySlots[MBB];
+    auto Pred = find_if(MBB->predecessors(), [&](MachineBasicBlock *P) {
+      return ExitSlots.count(P);
+    });
+    if (Pred != MBB->pred_end())
+      EntryStack = ExitSlots[*Pred];
+    if (!matchStackOrder(*MBB, Cands, EntryStack, ExitSlots[MBB], Failed))
+      return false;
+  }
+
+  for (MachineBasicBlock *MBB : RPOT) {
+    const SmallVector<int, 4> &EntryStack = EntrySlots.find(MBB)->second;
+    for (MachineBasicBlock *Pred : MBB->predecessors()) {
+      auto It = ExitSlots.find(Pred);
+      if (It != ExitSlots.end() && It->second != EntryStack)
+        Failed.insert(EntryStack.begin(), EntryStack.end());
+    }
+  }
+  return Failed.empty();
+}
+
+/// Simulates the stack through \p MBB from \p EntrySlots and reorders adjacent
+/// reloads to match the stack. Slots that are not in stack order go into
+/// \p Failed. \p ExitSlots gets the slots left on the stack. Returns true if
+/// every candidate is in stack order.
+bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
+                                       const SlotSet &Cands,
+                                       ArrayRef<int> EntrySlots,
+                                       SmallVectorImpl<int> &ExitSlots,
+                                       SlotSet &Failed) {
   DenseMap<int, unsigned> Remaining = countReloads(MBB, Cands);
+  const BitVector &LiveOut = LiveOuts[MBB.getNumber()];
 
   // An entry with Slot >= 0 is a candidate slot. An entry with Slot == -1 is a
   // number of bytes pushed by other instructions.
@@ -250,6 +316,8 @@ bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
     int Bytes;
   };
   SmallVector<Entry, 8> Stack;
+  for (int FI : EntrySlots)
+    Stack.push_back({FI, 0});
 
   auto FailAll = [&] {
     for (const Entry &En : Stack)
@@ -346,10 +414,16 @@ bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
 
       int FI = accessSlot(*I);
       if (Stack.empty() || Stack.back().Slot != FI) {
-        Failed.insert(FI);
+        // If the reloaded slot is not on top, a live out top slot stays on the
+        // stack until the block end. So we fail the top slot.
+        int TopSlot = Stack.empty() ? -1 : Stack.back().Slot;
+        if (TopSlot >= 0 && LiveOut.test(TopSlot))
+          Failed.insert(TopSlot);
+        else
+          Failed.insert(FI);
         break;
       }
-      if (--Remaining[FI] == 0)
+      if (--Remaining[FI] == 0 && !LiveOut.test(FI))
         Stack.pop_back();
       continue;
     }
@@ -374,8 +448,13 @@ bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
 
   if (!Failed.empty())
     return false;
-  FailAll();
-  return Failed.empty();
+  if (any_of(Stack, [](const Entry &En) { return En.Slot < 0; })) {
+    FailAll();
+    return Failed.empty();
+  }
+  for (const Entry &En : Stack)
+    ExitSlots.push_back(En.Slot);
+  return true;
 }
 
 // Move MI before Pt. The slot indexes follow the move.
@@ -391,6 +470,7 @@ void Z80PushPopSpills::moveBefore(MachineBasicBlock &MBB,
 
 void Z80PushPopSpills::rewrite(MachineBasicBlock &MBB, const SlotSet &Cands) {
   DenseMap<int, unsigned> Remaining = countReloads(MBB, Cands);
+  const BitVector &LiveOut = LiveOuts[MBB.getNumber()];
 
   for (MachineInstr &MI : llvm::make_early_inc_range(MBB)) {
     if (!(isSpill(MI) || isReload(MI)) || !Cands.count(accessSlot(MI)))
@@ -404,8 +484,10 @@ void Z80PushPopSpills::rewrite(MachineBasicBlock &MBB, const SlotSet &Cands) {
                           .addReg(Reg, getKillRegState(RegOp.isKill()) |
                                            getUndefRegState(RegOp.isUndef())));
     } else {
-      bool Last = --Remaining[accessSlot(MI)] == 0;
-      // A reload before the last reload pushes the register again.
+      bool Last =
+          --Remaining[accessSlot(MI)] == 0 && !LiveOut.test(accessSlot(MI));
+      // A reload pushes the register again unless the slot dies after the
+      // reload.
       Added.push_back(
           BuildMI(MBB, MI, DL, TII->get(Z80::SPILL_POP))
               .addReg(Reg, RegState::Define |
@@ -424,10 +506,6 @@ void Z80PushPopSpills::rewrite(MachineBasicBlock &MBB, const SlotSet &Cands) {
     }
     MI.eraseFromParent();
   }
-
-  for (int FI : Cands)
-    MFI->RemoveStackObject(FI);
-  NumSlots += Cands.size();
 }
 
 bool Z80PushPopSpills::runOnMachineFunction(MachineFunction &MF) {
@@ -445,29 +523,26 @@ bool Z80PushPopSpills::runOnMachineFunction(MachineFunction &MF) {
   auto *SIWrapper = getAnalysisIfAvailable<SlotIndexesWrapperPass>();
   SI = SIWrapper ? &SIWrapper->getSI() : nullptr;
 
-  DenseMap<MachineBasicBlock *, SlotSet> Cands;
+  SlotSet Cands;
   collectCandidates(MF, Cands);
-
-  bool Changed = false;
-  for (MachineBasicBlock &MBB : MF) {
-    auto It = Cands.find(&MBB);
-    if (It == Cands.end() || It->second.empty())
-      continue;
-    SlotSet &Slots = It->second;
-    orderSpills(MBB, Slots);
-    // Each failed round drops at least one slot.
-    for (SlotSet Failed; !Slots.empty() && !matchStackOrder(MBB, Slots, Failed);
-         Failed.clear())
-      for (int FI : Failed)
-        Slots.erase(FI);
-    if (Slots.empty())
-      continue;
-    rewrite(MBB, Slots);
-    Changed = true;
-  }
-
-  if (!Changed)
+  if (Cands.empty())
     return false;
+
+  for (MachineBasicBlock &MBB : MF)
+    orderSpills(MBB, Cands);
+  // Each failed round drops at least one slot.
+  for (SlotSet Failed; !Cands.empty() && !matchStackOrder(MF, Cands, Failed);
+       Failed.clear())
+    for (int FI : Failed)
+      Cands.erase(FI);
+  if (Cands.empty())
+    return false;
+
+  for (MachineBasicBlock &MBB : MF)
+    rewrite(MBB, Cands);
+  for (int FI : Cands)
+    MFI->RemoveStackObject(FI);
+  NumSlots += Cands.size();
 
   // Debug values in replaced slots lose the location.
   for (MachineBasicBlock &MBB : MF)
