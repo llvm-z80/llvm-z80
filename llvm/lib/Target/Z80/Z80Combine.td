@@ -1,10 +1,14 @@
-//===-- Z80Combine.td - Describe Z80 combiner -------------*- tablegen -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
-//===---------------------------------------------------------------------===//
+//===----------------------------------------------------------------------===//
+//
+// This file defines the GlobalISel combiners for Z80.
+//
+//===----------------------------------------------------------------------===//
 
 include "llvm/Target/GlobalISel/Combine.td"
 
@@ -12,7 +16,7 @@ include "llvm/Target/GlobalISel/Combine.td"
 def narrow_srem : GICombineRule<
   (defs root:$dst),
   (match (G_SREM i16:$dst, $a, $b):$rem,
-         [{ return canDivideInByte(*${rem}, Helper); }]),
+         [{ return matchNarrowByteDivision(*${rem}, Helper); }]),
   (apply (G_TRUNC i8:$na, $a), (G_TRUNC i8:$nb, $b),
          (G_Z80_SREM8 i8:$r, $na, $nb),
          (G_SEXT $dst, $r))>;
@@ -23,7 +27,7 @@ def narrow_sdiv_trunc : GICombineRule<
   (match (G_SDIV i16:$q, $a, $b):$div,
          (GIHasOneUse $q),
          (G_TRUNC i8:$dst, $q),
-         [{ return canDivideInByte(*${div}, Helper); }]),
+         [{ return matchNarrowByteDivision(*${div}, Helper); }]),
   (apply (G_TRUNC i8:$na, $a), (G_TRUNC i8:$nb, $b),
          (G_Z80_SDIV8 $dst, $na, $nb))>;
 
@@ -33,7 +37,7 @@ def narrow_sdiv_mask : GICombineRule<
   (match (G_SDIV i16:$q, $a, $b):$div,
          (GIHasOneUse $q),
          (G_AND $dst, $q, 255),
-         [{ return canDivideInByte(*${div}, Helper); }]),
+         [{ return matchNarrowByteDivision(*${div}, Helper); }]),
   (apply (G_TRUNC i8:$na, $a), (G_TRUNC i8:$nb, $b),
          (G_Z80_SDIV8 i8:$r, $na, $nb),
          (G_ZEXT $dst, $r))>;
@@ -41,28 +45,26 @@ def narrow_sdiv_mask : GICombineRule<
 def narrow_byte_division : GICombineGroup<
   [narrow_srem, narrow_sdiv_trunc, narrow_sdiv_mask]>;
 
-// trunc (op x, y) -> op (trunc x), (trunc y), to a single register or a
-// register pair, for any x and y. This does not apply to logic ops, as
-// hoist_logic_op_with_same_opcode_hands rewrites logic (trunc x), (trunc y)
-// back to trunc (logic x, y) and the two would loop.
+// trunc (op x, y) -> op (trunc x), (trunc y), for any x and y.
 class narrow_binop_of_regs<Instruction op> : GICombineRule<
   (defs root:$dst, build_fn_matchinfo:$matchinfo),
   (match (op $wide, $x, $y):$bin,
          (G_TRUNC $dst, $wide):$trunc,
-         [{ return isRegisterWidth(${dst}.getReg(), MRI) &&
-                   Helper.matchNarrowBinop(*${trunc}, *${bin}, ${matchinfo}); }]),
+         [{ return Helper.matchNarrowBinop(*${trunc}, *${bin}, ${matchinfo}); }]),
   (apply [{ Helper.applyBuildFn(*${trunc}, ${matchinfo}); }])>;
 
+// We must not apply the narrow rule to logic operations, because
+// hoist_logic_op_with_same_opcode_hands reverts it and the combiner would loop.
 def narrow_add_of_regs : narrow_binop_of_regs<G_ADD>;
 def narrow_sub_of_regs : narrow_binop_of_regs<G_SUB>;
 def narrow_mul_of_regs : narrow_binop_of_regs<G_MUL>;
 
-// mul x, y -> zext (mul (trunc x), (trunc y)), for a product that fits in a
-// register pair
+// mul x, y -> zext (mul (trunc x), (trunc y)), 
+// for a product that fits in a register pair
 def narrow_small_mul : GICombineRule<
   (defs root:$dst),
   (match (G_MUL $dst, $x, $y):$mul,
-         [{ return productFitsInPair(*${mul}, Helper); }]),
+         [{ return matchNarrowSmallMul(*${mul}, Helper); }]),
   (apply (G_TRUNC i16:$nx, $x), (G_TRUNC i16:$ny, $y),
          (G_MUL i16:$p, $nx, $ny),
          (G_ZEXT $dst, $p))>;
