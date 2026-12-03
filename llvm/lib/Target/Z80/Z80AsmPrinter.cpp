@@ -189,9 +189,11 @@ bool Z80AsmPrinter::doInitialization(Module &M) {
 
   // The ELF format gets its debug information from DwarfDebug, and the
   // sdasz80 format gets the debug symbols of SDCC. A module without compile
-  // units has no debug information. The base call has already run
+  // units has no debug information. An object file takes no raw text, so
+  // only a listing gets the symbols. The base call has already run
   // beginModule on its handlers, so Z80SDCCDebug gets no beginModule.
-  if (MAI.isSDCC() && !M.debug_compile_units().empty())
+  if (MAI.isSDCC() && OutStreamer->hasRawTextSupport() &&
+      !M.debug_compile_units().empty())
     Handlers.push_back(std::make_unique<Z80SDCCDebug>(*this));
 
   return false;

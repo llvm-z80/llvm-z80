@@ -1,5 +1,8 @@
 ; RUN: llc -mtriple=sm83-unknown-none-sdcc -z80-asm-format=sdasz80 < %s | FileCheck %s
 
+; An object file takes no raw text, so the debug symbols must not crash llc.
+; RUN: llc -mtriple=sm83-unknown-none-sdcc -filetype=obj < %s -o /dev/null
+
 ; The sdasz80 listing marks code with the debug symbols of SDCC, and sdld
 ; copies them into the CDB file that a debugger reads.
 ;
