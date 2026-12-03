@@ -46,12 +46,28 @@ Z80SDCCDebug::Z80SDCCDebug(AsmPrinter &Asm, const Module &M)
       BlockBase(static_cast<uint32_t>(xxh3_64bits(M.getSourceFileName()))) {}
 
 void Z80SDCCDebug::beginFunction(const MachineFunction *MF) {
+  const Function &F = MF->getFunction();
   PrevFile = nullptr;
   PrevLine = 0;
   PrevInlinedAt = nullptr;
-  Subprogram = MF->getFunction().getSubprogram();
+  Subprogram = F.getSubprogram();
 
-  writeFunctionSymbol(MF->getFunction());
+  // Functions with local linkage can share a name across modules, so SDCC
+  // puts the module in their symbol. It names a module after its source
+  // file.
+  SmallString<64> Name;
+  if (F.hasLocalLinkage()) {
+    Name += 'F';
+    appendField(Name, sys::path::stem(F.getParent()->getSourceFileName()),
+                /*KeepDots=*/false);
+  } else {
+    Name += 'G';
+  }
+
+  Name += '$';
+  appendField(Name, F.getName());
+  Name += "$0$0";
+  writeSymbol(Name);
 }
 
 void Z80SDCCDebug::beginInstruction(const MachineInstr *MI) {
@@ -160,25 +176,6 @@ void Z80SDCCDebug::writeLineSymbol(const DIFile *File, unsigned Line) {
   unsigned Count = LineSymbolCounts[FileAndLine]++;
   uint32_t Block = (BlockBase + Count) & INT32_MAX;
   writeSymbol(("C$" + FileAndLine + "$0_0$" + Twine(Block)).str());
-}
-
-void Z80SDCCDebug::writeFunctionSymbol(const Function &F) {
-  // Functions with local linkage can share a name across modules, so SDCC
-  // puts the module in their symbol. It names a module after its source
-  // file.
-  SmallString<64> Name;
-  if (F.hasLocalLinkage()) {
-    Name += 'F';
-    appendField(Name, sys::path::stem(F.getParent()->getSourceFileName()),
-                /*KeepDots=*/false);
-  } else {
-    Name += 'G';
-  }
-
-  Name += '$';
-  appendField(Name, F.getName());
-  Name += "$0$0";
-  writeSymbol(Name);
 }
 
 void Z80SDCCDebug::writeSymbol(StringRef Name) {

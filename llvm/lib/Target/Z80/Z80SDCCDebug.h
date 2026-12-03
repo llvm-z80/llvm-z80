@@ -19,7 +19,6 @@ class DIFile;
 class DILocation;
 class DISubprogram;
 class DebugLoc;
-class Function;
 class Module;
 
 /// Writes the debug symbols of SDCC into an sdasz80 listing.
@@ -89,9 +88,6 @@ class Z80SDCCDebug : public AsmPrinterHandler {
 
   /// Writes the symbol that marks the start of `Line` of `File`.
   void writeLineSymbol(const DIFile *File, unsigned Line);
-
-  /// Writes the symbol that marks the start of `F`.
-  void writeFunctionSymbol(const Function &F);
 
   /// Defines the global symbol `Name` at the current address.
   void writeSymbol(StringRef Name);
