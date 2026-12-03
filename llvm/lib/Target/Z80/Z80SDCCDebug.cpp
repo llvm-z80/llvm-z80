@@ -39,6 +39,12 @@ static void appendField(SmallVectorImpl<char> &Name, StringRef Field,
   }
 }
 
+// XXH3 gives the same hash on every run and host, so a module gets the same
+// symbols in every build.
+Z80SDCCDebug::Z80SDCCDebug(AsmPrinter &Asm, const Module &M)
+    : Asm(Asm),
+      BlockBase(static_cast<uint32_t>(xxh3_64bits(M.getSourceFileName()))) {}
+
 void Z80SDCCDebug::beginFunction(const MachineFunction *MF) {
   PrevFile = nullptr;
   PrevLine = 0;
@@ -149,9 +155,11 @@ void Z80SDCCDebug::writeLineSymbol(const DIFile *File, unsigned Line) {
 
   // The level field holds the nesting depth of the block that the line is
   // in. The handler writes no symbols of local variables, which are what a
-  // debugger needs the depth for, so the depth is always `0_0`.
+  // debugger needs the depth for, so the depth is always `0_0`. Debuggers
+  // read the block field as a signed 32-bit number.
   unsigned Count = LineSymbolCounts[FileAndLine]++;
-  writeSymbol(("C$" + FileAndLine + "$0_0$" + Twine(Count)).str());
+  uint32_t Block = (BlockBase + Count) & INT32_MAX;
+  writeSymbol(("C$" + FileAndLine + "$0_0$" + Twine(Block)).str());
 }
 
 void Z80SDCCDebug::writeFunctionSymbol(const Function &F) {

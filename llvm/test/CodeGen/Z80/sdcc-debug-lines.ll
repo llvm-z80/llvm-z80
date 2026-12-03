@@ -1,4 +1,10 @@
-; RUN: llc -mtriple=sm83-unknown-none-sdcc -z80-asm-format=sdasz80 < %s | FileCheck %s
+; RUN: llc -mtriple=sm83-unknown-none-sdcc -z80-asm-format=sdasz80 < %s \
+; RUN:   | FileCheck %s -D#BLOCK=2055413852
+
+; Another module that has code of the same lines gets other symbols.
+; RUN: sed 's/my-game.main/my-game.other/' %s \
+; RUN:   | llc -mtriple=sm83-unknown-none-sdcc -z80-asm-format=sdasz80 \
+; RUN:   | FileCheck %s --check-prefix=OTHER
 
 ; An object file takes no raw text, so the debug symbols must not crash llc.
 ; RUN: llc -mtriple=sm83-unknown-none-sdcc -filetype=obj < %s -o /dev/null
@@ -14,12 +20,20 @@
 ; the instruction before it. A comment under the symbol names the path and
 ; the column, and the call sites of inlined code after `@[`, as the comment
 ; of a `.loc` does in the ELF listing.
+;
+; Two modules can have code of one line, such as a function in a C header,
+; and sdld rejects a symbol that two modules define. The block field of a
+; line symbol starts at a hash of the module's source file name, which is
+; 2055413852 for this module.
+
+; OTHER-LABEL: _add:
+; OTHER:       C$math.zig$3$0_0$591408970 = .
 
 ; CHECK-LABEL: _add:
 ; CHECK:       G$add$0$0 = .
 ; CHECK-NEXT:  .globl G$add$0$0
-; CHECK:       C$math.zig$3$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$3$0_0$0
+; CHECK:       C$math.zig$3$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$3$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/math.zig:3:17
 ; CHECK-NEXT:  add a,e
 ; CHECK-NOT:   C$
@@ -30,24 +44,25 @@
 ; Inlined code gets the symbol of its own line, and the line that calls it
 ; gets a symbol at the same address.
 
-; CHECK-NEXT:  C$math.zig$4$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$4$0_0$0
-; CHECK-NEXT:  C$twice.zig$2$0_0$0 = .
-; CHECK-NEXT:  .globl C$twice.zig$2$0_0$0
+; CHECK-NEXT:  C$math.zig$4$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$4$0_0$[[#BLOCK]]
+; CHECK-NEXT:  C$twice.zig$2$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$twice.zig$2$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/twice.zig:2:14 @[ src/math.zig:4:12 ]
 ; CHECK-NEXT:  add a,a
-; CHECK-NEXT:  C$math.zig$5$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$5$0_0$0
+; CHECK-NEXT:  C$math.zig$5$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$5$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/math.zig:5:5
 ; CHECK-NEXT:  ret
 
 ; A function starts without a line, so its first line gets a symbol even
 ; when the function before it ended on the same line. The block field
-; counts the symbols of a line, so the second symbol of line 5 ends in 1.
+; counts the symbols of a line, so the second symbol of line 5 has the base
+; plus 1.
 
 ; CHECK-LABEL: _same:
-; CHECK:       C$math.zig$5$0_0$1 = .
-; CHECK-NEXT:  .globl C$math.zig$5$0_0$1
+; CHECK:       C$math.zig$5$0_0$[[#BLOCK+1]] = .
+; CHECK-NEXT:  .globl C$math.zig$5$0_0$[[#BLOCK+1]]
 ; CHECK-NEXT:  ; src/math.zig:5:5
 ; CHECK-NEXT:  ret
 
@@ -55,12 +70,12 @@
 ; opens the function, as in the line table of DWARF.
 
 ; CHECK-LABEL: _opening:
-; CHECK:       C$math.zig$8$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$8$0_0$0
+; CHECK:       C$math.zig$8$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$8$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/math.zig:8
 ; CHECK-NEXT:  inc a
-; CHECK-NEXT:  C$math.zig$9$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$9$0_0$0
+; CHECK-NEXT:  C$math.zig$9$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$9$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/math.zig:9:5
 ; CHECK-NEXT:  ret
 
@@ -68,16 +83,16 @@
 ; the inlined function.
 
 ; CHECK-LABEL: _two_calls:
-; CHECK:       C$math.zig$12$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$12$0_0$0
-; CHECK-NEXT:  C$twice.zig$2$0_0$1 = .
-; CHECK-NEXT:  .globl C$twice.zig$2$0_0$1
+; CHECK:       C$math.zig$12$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$12$0_0$[[#BLOCK]]
+; CHECK-NEXT:  C$twice.zig$2$0_0$[[#BLOCK+1]] = .
+; CHECK-NEXT:  .globl C$twice.zig$2$0_0$[[#BLOCK+1]]
 ; CHECK-NEXT:  ; src/twice.zig:2:14 @[ src/math.zig:12:9 ]
 ; CHECK-NEXT:  ld (bc),a
-; CHECK-NEXT:  C$math.zig$13$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$13$0_0$0
-; CHECK-NEXT:  C$twice.zig$2$0_0$2 = .
-; CHECK-NEXT:  .globl C$twice.zig$2$0_0$2
+; CHECK-NEXT:  C$math.zig$13$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$13$0_0$[[#BLOCK]]
+; CHECK-NEXT:  C$twice.zig$2$0_0$[[#BLOCK+2]] = .
+; CHECK-NEXT:  .globl C$twice.zig$2$0_0$[[#BLOCK+2]]
 ; CHECK-NEXT:  ; src/twice.zig:2:14 @[ src/math.zig:13:9 ]
 ; CHECK-NEXT:  ld a,e
 
@@ -87,22 +102,22 @@
 ; call starts line 17 again.
 
 ; CHECK-LABEL: _around_call:
-; CHECK:       C$math.zig$17$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$17$0_0$0
+; CHECK:       C$math.zig$17$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$17$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/math.zig:17:5
 ; CHECK-NEXT:  ld (hl),a
-; CHECK-NEXT:  C$twice.zig$2$0_0$3 = .
-; CHECK-NEXT:  .globl C$twice.zig$2$0_0$3
+; CHECK-NEXT:  C$twice.zig$2$0_0$[[#BLOCK+3]] = .
+; CHECK-NEXT:  .globl C$twice.zig$2$0_0$[[#BLOCK+3]]
 ; CHECK-NEXT:  ; src/twice.zig:2:14 @[ src/math.zig:17:12 ]
 ; CHECK-NEXT:  ld a,e
 ; CHECK-NEXT:  ld (hl),a
-; CHECK-NEXT:  C$twice.zig$3$0_0$0 = .
-; CHECK-NEXT:  .globl C$twice.zig$3$0_0$0
+; CHECK-NEXT:  C$twice.zig$3$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$twice.zig$3$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/twice.zig:3:5 @[ src/math.zig:17:12 ]
 ; CHECK-NEXT:  ld a,b
 ; CHECK-NEXT:  ld (hl),a
-; CHECK-NEXT:  C$math.zig$17$0_0$1 = .
-; CHECK-NEXT:  .globl C$math.zig$17$0_0$1
+; CHECK-NEXT:  C$math.zig$17$0_0$[[#BLOCK+1]] = .
+; CHECK-NEXT:  .globl C$math.zig$17$0_0$[[#BLOCK+1]]
 ; CHECK-NEXT:  ; src/math.zig:17:30
 
 ; Every caller of nested inlined code gets a symbol, the outermost first.
@@ -110,12 +125,12 @@
 ; becomes `_`.
 
 ; CHECK-LABEL: _nested:
-; CHECK:       C$math.zig$21$0_0$0 = .
-; CHECK-NEXT:  .globl C$math.zig$21$0_0$0
-; CHECK-NEXT:  C$twice.zig$2$0_0$4 = .
-; CHECK-NEXT:  .globl C$twice.zig$2$0_0$4
-; CHECK-NEXT:  C$my_file_2.zig$7$0_0$0 = .
-; CHECK-NEXT:  .globl C$my_file_2.zig$7$0_0$0
+; CHECK:       C$math.zig$21$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$math.zig$21$0_0$[[#BLOCK]]
+; CHECK-NEXT:  C$twice.zig$2$0_0$[[#BLOCK+4]] = .
+; CHECK-NEXT:  .globl C$twice.zig$2$0_0$[[#BLOCK+4]]
+; CHECK-NEXT:  C$my_file_2.zig$7$0_0$[[#BLOCK]] = .
+; CHECK-NEXT:  .globl C$my_file_2.zig$7$0_0$[[#BLOCK]]
 ; CHECK-NEXT:  ; src/my-file 2.zig:7:3 @[ src/twice.zig:2:14 @[ src/math.zig:21:5 ] ]
 
 ; The symbol of a function with local linkage names the module, which

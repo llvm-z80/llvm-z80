@@ -11,6 +11,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/CodeGen/AsmPrinterHandler.h"
+#include <cstdint>
 
 namespace llvm {
 
@@ -19,6 +20,7 @@ class DILocation;
 class DISubprogram;
 class DebugLoc;
 class Function;
+class Module;
 
 /// Writes the debug symbols of SDCC into an sdasz80 listing.
 ///
@@ -52,10 +54,19 @@ class Z80SDCCDebug : public AsmPrinterHandler {
   /// function has no debug information.
   const DISubprogram *Subprogram = nullptr;
 
+  /// Holds the block field of the first symbol of each line in the module.
+  ///
+  /// Two modules can have code of one line, such as a function in a C
+  /// header, and sdld rejects a global symbol that two modules define.
+  /// Debuggers read the block field as a number, so the symbol can't name
+  /// its module. Each module starts its blocks at a hash of its source file
+  /// name instead.
+  uint32_t BlockBase;
+
   /// Counts the line symbols of each `<file>$<line>` in the module.
   ///
   /// A line can have code in several places. The block field of its symbol
-  /// takes this count, so each place gets a symbol of its own.
+  /// adds this count to BlockBase, so each place gets a symbol of its own.
   StringMap<unsigned> LineSymbolCounts;
 
   /// Writes the symbols of `DL` when it starts a new line.
@@ -84,7 +95,8 @@ class Z80SDCCDebug : public AsmPrinterHandler {
   void writeSymbol(StringRef Name);
 
 public:
-  explicit Z80SDCCDebug(AsmPrinter &Asm) : Asm(Asm) {}
+  /// Takes the block base of the symbols from the source file name of `M`.
+  Z80SDCCDebug(AsmPrinter &Asm, const Module &M);
 
   /// The handler writes nothing at the end of a module.
   void endModule() override {}

@@ -194,7 +194,7 @@ bool Z80AsmPrinter::doInitialization(Module &M) {
   // beginModule on its handlers, so Z80SDCCDebug gets no beginModule.
   if (MAI.isSDCC() && OutStreamer->hasRawTextSupport() &&
       !M.debug_compile_units().empty())
-    Handlers.push_back(std::make_unique<Z80SDCCDebug>(*this));
+    Handlers.push_back(std::make_unique<Z80SDCCDebug>(*this, M));
 
   return false;
 }
