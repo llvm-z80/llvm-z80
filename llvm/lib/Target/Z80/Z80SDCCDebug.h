@@ -46,9 +46,11 @@ class Z80SDCCDebug : public AsmPrinterHandler {
   ///
   /// LLVM keeps one node per distinct DIFile and DILocation, so equal
   /// pointers mean the same file and the same call.
+  /// @{
   const DIFile *PrevFile = nullptr;
   unsigned PrevLine = 0;
   const DILocation *PrevInlinedAt = nullptr;
+  /// @}
 
   /// Holds the debug record of the current function, or null when the
   /// function has no debug information.
