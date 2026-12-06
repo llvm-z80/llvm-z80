@@ -1091,6 +1091,9 @@ def AVRInterrupt : InheritableAttr, TargetSpecificAttr<TargetAVR> {
 def Z80Interrupt : InheritableAttr, TargetSpecificAttr<TargetZ80> {
   let Spellings = [GCC<"interrupt">];
   let Subjects = SubjectList<[Function]>;
+  let Args = [EnumArgument<"Interrupt", "InterruptType", /*is_string=*/true,
+                           ["", "nested", "nmi"],
+                           ["Generic", "Nested", "NMI"], 1>];
   let ParseKind = "Interrupt";
   let Documentation = [Z80InterruptDocs];
 }
@@ -3621,6 +3624,14 @@ def Z88dkCallee : DeclOrTypeAttr, TargetSpecificAttr<TargetZ80> {
 def SmallC : DeclOrTypeAttr, TargetSpecificAttr<TargetZ80> {
   let Spellings = [Clang<"smallc">];
   let Documentation = [SmallCDocs];
+}
+
+def Z80PreservesRegs : InheritableAttr, TargetSpecificAttr<TargetZ80> {
+  let Spellings = [Clang<"preserves_regs">];
+  let Subjects = SubjectList<[Function]>;
+  let Args = [VariadicIdentifierArgument<"Regs">];
+  let PragmaAttributeSupport = 0;
+  let Documentation = [Z80PreservesRegsDocs];
 }
 
 def Target : InheritableAttr {

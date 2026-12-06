@@ -15,7 +15,7 @@
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
 #include "Z80OpcodeUtils.h"
-#include "llvm/CodeGen/LivePhysRegs.h"
+#include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 
@@ -235,15 +235,6 @@ inline const MachineOperand &idxSlotOperand(const MachineInstr &MI) {
   return MI.getOperand(IsLoad ? 1 : 0);
 }
 
-/// Emit `BIT b, src`, which sets the zero flag from one bit of a register.
-inline MachineInstrBuilder buildBitTest(MachineBasicBlock &MBB,
-                                        MachineBasicBlock::iterator I,
-                                        const DebugLoc &DL,
-                                        const TargetInstrInfo &TII,
-                                        unsigned Bit, MCRegister Src) {
-  return BuildMI(MBB, I, DL, TII.get(Z80::BIT_b_r)).addImm(Bit).addReg(Src);
-}
-
 /// Append `BIT b, src` to the end of \p MBB.
 inline MachineInstrBuilder buildBitTest(MachineBasicBlock *MBB,
                                         const DebugLoc &DL,
@@ -284,16 +275,6 @@ buildStoreHL(MachineBasicBlock &MBB, MachineBasicBlock::iterator I,
   return BuildMI(MBB, I, DL, TII.get(Z80::LD_HLind_r)).addReg(Src);
 }
 
-/// Emit `INC r` or `DEC r`. \p Opc is Z80::INC_r or Z80::DEC_r; the register
-/// is both read and written, so it appears twice.
-inline MachineInstrBuilder buildIncDec8(MachineBasicBlock &MBB,
-                                        MachineBasicBlock::iterator I,
-                                        const DebugLoc &DL,
-                                        const TargetInstrInfo &TII,
-                                        unsigned Opc, MCRegister Reg) {
-  return BuildMI(MBB, I, DL, TII.get(Opc), Reg).addReg(Reg);
-}
-
 /// Append `INC r` or `DEC r` to the end of \p MBB.
 inline MachineInstrBuilder buildIncDec8(MachineBasicBlock *MBB,
                                         const DebugLoc &DL,
@@ -310,14 +291,6 @@ inline MachineInstrBuilder buildIncDec16(MachineBasicBlock &MBB,
                                          const TargetInstrInfo &TII,
                                          unsigned Opc, MCRegister Pair) {
   return BuildMI(MBB, I, DL, TII.get(Opc), Pair).addReg(Pair);
-}
-
-/// Append `INC rr` or `DEC rr` to the end of \p MBB.
-inline MachineInstrBuilder buildIncDec16(MachineBasicBlock *MBB,
-                                         const DebugLoc &DL,
-                                         const TargetInstrInfo &TII,
-                                         unsigned Opc, MCRegister Pair) {
-  return BuildMI(MBB, DL, TII.get(Opc), Pair).addReg(Pair);
 }
 
 /// Mark a register the instruction reads only incidentally as undef: the
@@ -382,7 +355,12 @@ inline bool hasLiveValue(MachineBasicBlock &MBB, MachineBasicBlock::iterator MI,
     if (I->isDebugInstr())
       continue;
     bool LiveDef = false, Def = false, Use = false, Killed = false;
+    bool Clobbered = false;
     for (const MachineOperand &MO : I->operands()) {
+      if (MO.isRegMask()) {
+        Clobbered |= MO.clobbersPhysReg(Reg);
+        continue;
+      }
       if (!MO.isReg() || !MO.getReg().isPhysical() ||
           !TRI->regsOverlap(MO.getReg(), Reg))
         continue;
@@ -397,6 +375,8 @@ inline bool hasLiveValue(MachineBasicBlock &MBB, MachineBasicBlock::iterator MI,
     // Definitions take effect after the reads of the same instruction.
     if (Def)
       return LiveDef;
+    if (Clobbered)
+      return false;
     if (Use)
       return !Killed;
   }
@@ -481,26 +461,17 @@ inline bool readsUndef(const MachineInstr &MI, Register Reg) {
   return Found;
 }
 
-/// Whether \p Reg still matters where \p At sits: something at or below it
-/// reads the value, or a successor expects it. This is the question behind
-/// every save-and-restore decision and every peephole that borrows a register.
-///
-/// Reserved registers are asked about by membership: LivePhysRegs reports them
-/// as unavailable whether or not they carry anything, so only that answer is
-/// meaningful for FLAGS. For everything else availability is the right test,
-/// since a pair matters as soon as either half does.
+/// Whether \p Reg holds a value that something at or after \p At reads.
 inline bool isLiveAt(MachineBasicBlock &MBB, MachineBasicBlock::iterator At,
                      MCRegister Reg, const TargetRegisterInfo *TRI) {
-  const MachineRegisterInfo &MRI = MBB.getParent()->getRegInfo();
-  LivePhysRegs Live(*TRI);
-  Live.addLiveOutsNoPristines(MBB);
+  LiveRegUnits Live(*TRI);
+  Live.addLiveOuts(MBB);
   for (MachineBasicBlock::iterator I = MBB.end(); I != At;) {
     --I;
-    Live.stepBackward(*I);
+    if (!I->isDebugInstr())
+      Live.stepBackward(*I);
   }
-  if (MRI.isReserved(Reg))
-    return Live.contains(Reg);
-  return !Live.available(MRI, Reg);
+  return !Live.available(Reg);
 }
 
 /// Keep \p Reg readable at \p At. Register allocation marked the last read of
@@ -530,31 +501,27 @@ inline void extendLiveRangeTo(MachineBasicBlock &MBB,
   }
 }
 
-/// Emit the PUSH of a pair saved across an inserted sequence. The read is
-/// placed after register allocation settled the pair's liveness, so a value it
-/// still carries has a kill (or a dead definition) that now ends too early,
-/// and a pair carrying nothing must say so rather than name a value that was
-/// never produced.
+/// Emit a PUSH that saves \p Pair after register allocation. A register with a
+/// live value gets a live range that reaches the push. A register without a
+/// live value is marked undef.
 inline void emitPairSavePush(MachineBasicBlock &MBB,
                              MachineBasicBlock::iterator At, const DebugLoc &DL,
                              const TargetInstrInfo &TII, MCRegister Pair) {
   const TargetRegisterInfo *TRI =
       MBB.getParent()->getSubtarget().getRegisterInfo();
-  // Settle the question before the push exists, or the scan back from the
-  // insertion point reads the push's own operand as the answer. Either half
-  // carrying something is enough, since the save covers the whole pair.
-  bool Carries = false;
-  for (MCPhysReg Half : TRI->subregs(Pair))
-    if (hasLiveValue(MBB, At, Half, TRI)) {
-      Carries = true;
-      break;
-    }
-  MachineInstrBuilder Push =
-      BuildMI(MBB, At, DL, TII.get(Z80::getPushOpcode(Pair)));
-  if (Carries)
-    extendLiveRangeTo(MBB, Push->getIterator(), Pair, TRI);
-  else
-    markUndefUse(Push, Pair);
+  const MCInstrDesc &Desc = TII.get(Z80::getPushOpcode(Pair));
+  // Check liveness before the push exists.
+  // Otherwise the backward scan from At sees the new push as a read.
+  SmallVector<std::pair<MCPhysReg, bool>, 2> Reads;
+  for (MCPhysReg Reg : Desc.implicit_uses())
+    Reads.push_back({Reg, hasLiveValue(MBB, At, Reg, TRI)});
+  MachineInstrBuilder Push = BuildMI(MBB, At, DL, Desc);
+  for (auto [Reg, Carries] : Reads) {
+    if (Carries)
+      extendLiveRangeTo(MBB, Push->getIterator(), Reg, TRI);
+    else
+      markUndefUse(Push, Reg);
+  }
 }
 
 /// Emit the PUSH HL of a sequence that borrows HL, on the same terms.
@@ -563,6 +530,11 @@ inline void emitHLSavePush(MachineBasicBlock &MBB,
                            const TargetInstrInfo &TII) {
   emitPairSavePush(MBB, At, DL, TII, Z80::HL);
 }
+
+/// Load the pair at (HL) into \p Dst.
+void emitLoad16HLind(MachineBasicBlock &MBB, MachineBasicBlock::iterator MI,
+                     MCRegister Dst, const TargetInstrInfo &TII,
+                     const TargetRegisterInfo *TRI);
 } // namespace Z80
 
 class Z80InstrInfo : public Z80GenInstrInfo {
@@ -638,8 +610,8 @@ public:
 
   int getSPAdjust(const MachineInstr &MI) const override;
 
-  /// Bytes pushed by SPILL_PUSH and not yet popped by SPILL_POP before \p MI
-  /// in the block. Returns 0 until PEI sets Z80FunctionInfo::HasSpillPush.
+  /// Bytes pushed by SPILL_PUSH and not yet popped by SPILL_POP before \p MI.
+  /// Returns 0 until PEI sets Z80FunctionInfo::HasSpillPush.
   int getSpillPushDepth(MachineBasicBlock::const_iterator MI) const;
 
   /// Raise SP by \p Amount in front of \p I with the cheapest sequence that

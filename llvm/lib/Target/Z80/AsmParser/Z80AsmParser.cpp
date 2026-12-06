@@ -17,6 +17,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "MCTargetDesc/Z80MCExpr.h"
 #include "MCTargetDesc/Z80MCTargetDesc.h"
 #include "TargetInfo/Z80TargetInfo.h"
 #include "Z80.h"
@@ -31,6 +32,7 @@
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCInstrInfo.h"
 #include "llvm/MC/MCParser/AsmLexer.h"
+#include "llvm/MC/MCParser/MCAsmParserUtils.h"
 #include "llvm/MC/MCParser/MCParsedAsmOperand.h"
 #include "llvm/MC/MCParser/MCTargetAsmParser.h"
 #include "llvm/MC/MCSectionELF.h"
@@ -99,47 +101,64 @@ public:
   bool isMem() const override { return false; }
 
   // Immediate predicates for different sizes
-  bool isImm3() const {
+  DiagnosticPredicate isImm8() const {
     if (!isImm())
-      return false;
+      return DiagnosticPredicate::NoMatch;
     if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
-      return CE->getValue() >= 0 && CE->getValue() <= 7;
-    return true;
+      return DiagnosticPredicate(
+          (CE->getValue() >= -256 && CE->getValue() <= 255) ||
+          (CE->getValue() >= 0xFF00 && CE->getValue() <= 0xFFFF));
+    return DiagnosticPredicate::Match;
   }
 
-  bool isImm8() const {
+  DiagnosticPredicate isImm16() const {
     if (!isImm())
-      return false;
+      return DiagnosticPredicate::NoMatch;
     if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
-      return CE->getValue() >= -128 && CE->getValue() <= 255;
-    return true;
+      return DiagnosticPredicate(CE->getValue() >= -32768 &&
+                                 CE->getValue() <= 65535);
+    return DiagnosticPredicate::Match;
   }
 
-  bool isImm16() const {
+  // Reject x & 0xff and x >> 8 as a JR/DJNZ target.
+  bool isPCRel8() const { return isImm() && !isa<Z80MCExpr>(ImmVal); }
+
+  DiagnosticPredicate isAddr16() const { return isImm16(); }
+
+  DiagnosticPredicate isSImm8() const {
     if (!isImm())
-      return false;
+      return DiagnosticPredicate::NoMatch;
     if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
-      return CE->getValue() >= -32768 && CE->getValue() <= 65535;
-    return true;
+      return DiagnosticPredicate(CE->getValue() >= -128 &&
+                                 CE->getValue() <= 127);
+    return DiagnosticPredicate::Match;
   }
 
-  bool isPCRel8() const { return isImm(); }
-  bool isAddr16() const { return isImm(); }
-
-  bool isDisp8() const {
+  DiagnosticPredicate isPort8() const {
     if (!isImm())
-      return false;
+      return DiagnosticPredicate::NoMatch;
     if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
-      return CE->getValue() >= -128 && CE->getValue() <= 127;
-    return true;
+      return DiagnosticPredicate(CE->getValue() >= 0 && CE->getValue() <= 255);
+    return DiagnosticPredicate::Match;
   }
 
-  bool isPort8() const {
+  DiagnosticPredicate isHRAM8() const {
     if (!isImm())
-      return false;
+      return DiagnosticPredicate::NoMatch;
     if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
-      return CE->getValue() >= 0 && CE->getValue() <= 255;
-    return true;
+      return DiagnosticPredicate(
+          (CE->getValue() >= 0 && CE->getValue() <= 255) ||
+          (CE->getValue() >= 0xFF00 && CE->getValue() <= 0xFFFF));
+    return DiagnosticPredicate::Match;
+  }
+
+  // A bit number has no fixup, so it must be a constant.
+  DiagnosticPredicate isImm3() const {
+    if (!isImm())
+      return DiagnosticPredicate::NoMatch;
+    if (const auto *CE = dyn_cast<MCConstantExpr>(ImmVal))
+      return DiagnosticPredicate(CE->getValue() >= 0 && CE->getValue() <= 7);
+    return DiagnosticPredicate::NoMatch;
   }
 
   StringRef getToken() const {
@@ -172,26 +191,12 @@ public:
     addExpr(Inst, ImmVal);
   }
 
-  void addImm3Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addImm8Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addImm16Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addPCRel8Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addAddr16Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addDisp8Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
-  }
-  void addPort8Operands(MCInst &Inst, unsigned N) const {
-    addImmOperands(Inst, N);
+  // A JR immediate operand holds the displacement. So pass a constant target
+  // as an expression with a PC-relative fixup.
+  void addPCRelOperands(MCInst &Inst, unsigned N) const {
+    assert(Kind == k_Immediate && "Unexpected operand kind");
+    assert(N == 1 && "Invalid number of operands!");
+    Inst.addOperand(MCOperand::createExpr(ImmVal));
   }
 
   void addExpr(MCInst &Inst, const MCExpr *Expr) const {
@@ -227,8 +232,6 @@ class Z80AsmParser : public MCTargetAsmParser {
 public:
   enum Z80MatchResultTy {
     Match_immediate = FIRST_TARGET_MATCH_RESULT_TY,
-    Match_InvalidPCRel8,
-    Match_InvalidAddr16,
   };
 
 private:
@@ -240,6 +243,15 @@ private:
                                SMLoc &EndLoc) override;
 
   ParseStatus parseDirective(AsmToken DirectiveID) override;
+
+  bool parsePrimaryExpr(const MCExpr *&Res, SMLoc &EndLoc) override;
+
+  bool parseDataExpr(const MCExpr *&Res) override;
+
+  void onLabelParsed(MCSymbol *Symbol) override;
+
+  bool parseInstruction(ParseInstructionInfo &Info, StringRef Name,
+                        AsmToken Token, OperandVector &Operands) override;
 
   bool parseInstruction(ParseInstructionInfo &Info, StringRef Name,
                         SMLoc NameLoc, OperandVector &Operands) override;
@@ -258,11 +270,15 @@ private:
   bool tryParseRegisterOperand(OperandVector &Operands);
   bool tryParseShadowAF(OperandVector &Operands);
   bool parseOperand(OperandVector &Operands, StringRef Mnemonic);
-  bool parseParenOperand(OperandVector &Operands);
+  bool isIndirectOperand();
+  bool parseParenOperand(OperandVector &Operands, StringRef Mnemonic);
   bool parseSDASZ80Indexed(OperandVector &Operands, const MCExpr *Disp,
                            SMLoc DispLoc);
   bool parseExpression(const MCExpr *&Expr);
   void eatComma();
+
+  // Are we parsing the sdasz80 dialect?
+  bool isParsingSDAS() { return getContext().getAsmInfo().isSDCC(); }
 
   /// Get the compound token string for a register indirect like "(hl)".
   /// Returns nullptr if the register doesn't use compound tokens.
@@ -289,7 +305,7 @@ private:
 
   bool emit(MCInst &Inst, SMLoc const &Loc, MCStreamer &Out) const;
   bool invalidOperand(SMLoc const &Loc, OperandVector const &Operands,
-                      uint64_t const &ErrorInfo);
+                      uint64_t const &ErrorInfo, const Twine &Msg);
   bool missingFeature(SMLoc const &Loc, uint64_t const &ErrorInfo);
 
 public:
@@ -297,6 +313,18 @@ public:
                const MCInstrInfo &MII)
       : MCTargetAsmParser(STI, MII), Parser(Parser) {
     MCAsmParserExtension::Initialize(Parser);
+    // Z80 assemblers count .ds in bytes.
+    Parser.addAliasForDirective(".ds", ".skip");
+    if (isParsingSDAS()) {
+      // sdasz80 names for .byte and .short.
+      Parser.addAliasForDirective(".db", ".byte");
+      Parser.addAliasForDirective(".fcb", ".byte");
+      Parser.addAliasForDirective(".dw", ".short");
+      Parser.addAliasForDirective(".word", ".short");
+      Parser.addAliasForDirective(".fdb", ".short");
+      // sdasz80 reads 010 as decimal 10.
+      getLexer().setLexSDASIntegers(true);
+    }
     MRI = getContext().getRegisterInfo();
     setAvailableFeatures(ComputeAvailableFeatures(STI.getFeatureBits()));
   }
@@ -309,7 +337,6 @@ public:
 
 // Auto-generated Match Functions from TableGen
 static MCRegister MatchRegisterName(StringRef Name);
-static MCRegister MatchRegisterAltName(StringRef Name);
 
 MCRegister Z80AsmParser::parseRegisterName(StringRef Name) {
   if (Name.contains('\''))
@@ -319,23 +346,7 @@ MCRegister Z80AsmParser::parseRegisterName(StringRef Name) {
   if (Reg)
     return Reg;
 
-  Reg = MatchRegisterAltName(Name);
-  if (Reg)
-    return Reg;
-
-  Reg = MatchRegisterName(Name.lower());
-  if (Reg)
-    return Reg;
-
-  Reg = MatchRegisterAltName(Name.lower());
-  if (Reg)
-    return Reg;
-
-  Reg = MatchRegisterName(Name.upper());
-  if (Reg)
-    return Reg;
-
-  return MatchRegisterAltName(Name.upper());
+  return MatchRegisterName(Name.lower());
 }
 
 MCRegister Z80AsmParser::tryParseRegisterName() {
@@ -383,23 +394,113 @@ bool Z80AsmParser::tryParseRegisterOperand(OperandVector &Operands) {
   return false;
 }
 
+// Turn x & 0xff into the low byte of x and x >> 8 into the high byte.
+static const MCExpr *selectByte(const MCExpr *Expr, MCContext &Ctx) {
+  const auto *BE = dyn_cast<MCBinaryExpr>(Expr);
+  int64_t RHS;
+  if (!BE || !BE->getRHS()->evaluateAsAbsolute(RHS))
+    return Expr;
+  if (BE->getOpcode() == MCBinaryExpr::And && RHS == 0xff)
+    return Z80MCExpr::create(Z80MCExpr::VK_ADDR16_LO, BE->getLHS(), Ctx);
+  if (BE->getOpcode() == MCBinaryExpr::LShr && RHS == 8)
+    return Z80MCExpr::create(Z80MCExpr::VK_ADDR16_HI, BE->getLHS(), Ctx);
+  return Expr;
+}
+
 bool Z80AsmParser::parseExpression(const MCExpr *&Expr) {
-  return getParser().parseExpression(Expr);
+  if (getParser().parseExpression(Expr))
+    return true;
+  Expr = selectByte(Expr, getContext());
+  return false;
+}
+
+// sdasz80 <x and >x take the low and high byte of the next term.
+// For example, ld a,#>(_tbl+1) loads the high byte of _tbl+1.
+bool Z80AsmParser::parsePrimaryExpr(const MCExpr *&Res, SMLoc &EndLoc) {
+  if (!isParsingSDAS() ||
+      (getLexer().isNot(AsmToken::Less) && getLexer().isNot(AsmToken::Greater)))
+    return Parser.parsePrimaryExpr(Res, EndLoc, nullptr);
+  Z80MCExpr::VariantKind Kind = getLexer().is(AsmToken::Less)
+                                    ? Z80MCExpr::VK_ADDR16_LO
+                                    : Z80MCExpr::VK_ADDR16_HI;
+  Parser.Lex(); // Eat '<' or '>'.
+  const MCExpr *Term;
+  if (parsePrimaryExpr(Term, EndLoc))
+    return true;
+  Res = Z80MCExpr::create(Kind, Term, getContext());
+  return false;
+}
+
+bool Z80AsmParser::parseDataExpr(const MCExpr *&Res) {
+  // Skip the '#' before an sdasz80 data value (.dw #0x1234).
+  if (isParsingSDAS() && getLexer().is(AsmToken::Hash))
+    Parser.Lex();
+  return parseExpression(Res);
+}
+
+// A second ':' makes the sdasz80 label global.
+void Z80AsmParser::onLabelParsed(MCSymbol *Symbol) {
+  if (!isParsingSDAS() || getLexer().isNot(AsmToken::Colon))
+    return;
+  SMLoc Loc = getLexer().getLoc();
+  Parser.Lex(); // Eat the second ':'.
+  if (Symbol->isTemporary())
+    Error(Loc, "non-local symbol required");
+  else
+    getStreamer().emitSymbolAttribute(Symbol, MCSA_Global);
+}
+
+// Return true when the ')' matching the leading '(' ends the operand.
+bool Z80AsmParser::isIndirectOperand() {
+  AsmToken Toks[32];
+  size_t N = getLexer().peekTokens(Toks);
+  unsigned Depth = 1;
+  for (size_t I = 0; I < N; ++I) {
+    if (Toks[I].is(AsmToken::LParen))
+      ++Depth;
+    else if (Toks[I].is(AsmToken::RParen) && --Depth == 0)
+      return I + 1 == N || Toks[I + 1].is(AsmToken::Comma) ||
+             Toks[I + 1].is(AsmToken::EndOfStatement);
+    else if (Toks[I].is(AsmToken::EndOfStatement))
+      break;
+  }
+  return true;
 }
 
 /// Parse a parenthesized operand: (reg), (expr), (ix+d), (iy+d).
 /// Produces token sequences matching the AsmMatcher expectations:
 ///   (hl)     → compound token "(hl)"
 ///   (nn)     → tokens "(", Imm, ")"
-///   (ix+d)   → tokens "(", Reg IX, "+", Imm, ")"
-///   (ix-d)   → tokens "(", Reg IX, "+", Imm(-d), ")"
-///   (ix)     → compound token "(ix)"
-bool Z80AsmParser::parseParenOperand(OperandVector &Operands) {
+///   (ix+d)   → tokens "(", Reg IX, Imm, ")"
+///   (ix-d)   → tokens "(", Reg IX, Imm(-d), ")"
+///   (ix)     → tokens "(", Reg IX, Imm(0), ")"
+///   jp (ix)  → compound token "(ix)"
+bool Z80AsmParser::parseParenOperand(OperandVector &Operands,
+                                     StringRef Mnemonic) {
   SMLoc LParenLoc = Parser.getTok().getLoc();
   Parser.Lex(); // Eat '('
 
+  // Read the sdasgb (hli) and (hld) as (hl+) and (hl-).
+  StringRef Name = Parser.getTok().getString();
+  if (isParsingSDAS() && getSTI().hasFeature(Z80::FeatureSM83) &&
+      Parser.getTok().is(AsmToken::Identifier) &&
+      (Name.equals_insensitive("hli") || Name.equals_insensitive("hld")) &&
+      getLexer().peekTok().is(AsmToken::RParen)) {
+    bool IsPlus = Name.equals_insensitive("hli");
+    Parser.Lex(); // Eat hli or hld
+    Parser.Lex(); // Eat ')'
+    Operands.push_back(
+        Z80Operand::CreateToken(IsPlus ? "(hl+)" : "(hl-)", LParenLoc));
+    return false;
+  }
+
+  // Skip the '#' before an sdasz80 address (ld (#_x),a).
+  bool IsAddress = isParsingSDAS() && Parser.getTok().is(AsmToken::Hash);
+  if (IsAddress)
+    Parser.Lex();
+
   // Check for register inside parentheses
-  if (Parser.getTok().is(AsmToken::Identifier)) {
+  if (!IsAddress && Parser.getTok().is(AsmToken::Identifier)) {
     MCRegister Reg = tryParseRegisterName();
     if (Reg) {
       SMLoc RegLoc = Parser.getTok().getLoc();
@@ -425,27 +526,23 @@ bool Z80AsmParser::parseParenOperand(OperandVector &Operands) {
       if ((Reg == Z80::IX || Reg == Z80::IY) &&
           (Parser.getTok().is(AsmToken::Plus) ||
            Parser.getTok().is(AsmToken::Minus))) {
-        bool IsNeg = Parser.getTok().is(AsmToken::Minus);
-        SMLoc PlusLoc = Parser.getTok().getLoc();
-        Parser.Lex(); // Eat +/-
+        // Eat only '+'. parseExpression reads a leading '-' as unary minus.
+        if (Parser.getTok().is(AsmToken::Plus))
+          Parser.Lex();
 
         const MCExpr *Disp;
         SMLoc DispLoc = Parser.getTok().getLoc();
         if (parseExpression(Disp))
           return true;
 
-        if (IsNeg)
-          Disp = MCUnaryExpr::createMinus(Disp, getContext());
-
         if (Parser.getTok().isNot(AsmToken::RParen))
           return Error(Parser.getTok().getLoc(), "expected ')'");
         SMLoc RParenLoc = Parser.getTok().getLoc();
         Parser.Lex(); // Eat ')'
 
-        // Emit: "(" IX "+" disp ")"
+        // Emit: "(" IX disp ")"
         Operands.push_back(Z80Operand::CreateToken("(", LParenLoc));
         Operands.push_back(Z80Operand::CreateReg(Reg, RegLoc, RegEnd));
-        Operands.push_back(Z80Operand::CreateToken("+", PlusLoc));
         Operands.push_back(Z80Operand::CreateImm(Disp, DispLoc, RParenLoc));
         Operands.push_back(Z80Operand::CreateToken(")", RParenLoc));
         return false;
@@ -456,6 +553,17 @@ bool Z80AsmParser::parseParenOperand(OperandVector &Operands) {
         return Error(Parser.getTok().getLoc(), "expected ')'");
       SMLoc RParenEnd = Parser.getTok().getEndLoc();
       Parser.Lex(); // Eat ')'
+
+      // Read (ix) and (iy) as (ix+0) and (iy+0).
+      if ((Reg == Z80::IX || Reg == Z80::IY) &&
+          !Mnemonic.equals_insensitive("jp")) {
+        Operands.push_back(Z80Operand::CreateToken("(", LParenLoc));
+        Operands.push_back(Z80Operand::CreateReg(Reg, RegLoc, RegEnd));
+        Operands.push_back(Z80Operand::CreateImm(
+            MCConstantExpr::create(0, getContext()), RegEnd, RegEnd));
+        Operands.push_back(Z80Operand::CreateToken(")", RParenEnd));
+        return false;
+      }
 
       const char *CompTok = getCompoundToken(Reg);
       if (CompTok) {
@@ -493,7 +601,7 @@ bool Z80AsmParser::parseParenOperand(OperandVector &Operands) {
 /// Parse sdasz80 indexed addressing: d(ix) or d(iy).
 /// The displacement expression has already been parsed.
 /// Emits the same token sequence as LLVM format (ix+d):
-///   "(" IX "+" disp ")"
+///   "(" IX disp ")"
 bool Z80AsmParser::parseSDASZ80Indexed(OperandVector &Operands,
                                        const MCExpr *Disp, SMLoc DispLoc) {
   SMLoc LParenLoc = Parser.getTok().getLoc();
@@ -512,10 +620,9 @@ bool Z80AsmParser::parseSDASZ80Indexed(OperandVector &Operands,
   SMLoc RParenLoc = Parser.getTok().getLoc();
   Parser.Lex(); // Eat ')'
 
-  // Emit as: "(" IX "+" disp ")"
+  // Emit as: "(" IX disp ")"
   Operands.push_back(Z80Operand::CreateToken("(", LParenLoc));
   Operands.push_back(Z80Operand::CreateReg(Reg, RegLoc, RegEnd));
-  Operands.push_back(Z80Operand::CreateToken("+", DispLoc));
   Operands.push_back(Z80Operand::CreateImm(Disp, DispLoc, RParenLoc));
   Operands.push_back(Z80Operand::CreateToken(")", RParenLoc));
   return false;
@@ -539,8 +646,8 @@ bool Z80AsmParser::parseOperand(OperandVector &Operands, StringRef Mnemonic) {
   }
 
   // Parenthesized operand: (reg), (expr), (ix+d)
-  if (getLexer().is(AsmToken::LParen))
-    return parseParenOperand(Operands);
+  if (getLexer().is(AsmToken::LParen) && isIndirectOperand())
+    return parseParenOperand(Operands, Mnemonic);
 
   // Try register
   if (getLexer().is(AsmToken::Identifier)) {
@@ -578,7 +685,7 @@ bool Z80AsmParser::parseOperand(OperandVector &Operands, StringRef Mnemonic) {
       return true;
     SMLoc E = SMLoc::getFromPointer(Parser.getTok().getLoc().getPointer() - 1);
 
-    // Check for sdasz80 indexed format: expr(ix) or expr(iy)
+    // sdasz80 puts the displacement before the register: d(ix) is (ix+d).
     if (getLexer().is(AsmToken::LParen))
       return parseSDASZ80Indexed(Operands, Expr, S);
 
@@ -586,16 +693,19 @@ bool Z80AsmParser::parseOperand(OperandVector &Operands, StringRef Mnemonic) {
     return false;
   }
 
-  // Numeric immediate or expression (possibly followed by sdasz80 indexed)
+  // Parse an expression that starts with a number, +, -, ~, !, '.' or '('.
+  // '.' is the address of the current instruction.
   if (getLexer().is(AsmToken::Integer) || getLexer().is(AsmToken::Minus) ||
-      getLexer().is(AsmToken::Plus)) {
+      getLexer().is(AsmToken::Plus) || getLexer().is(AsmToken::Tilde) ||
+      getLexer().is(AsmToken::Exclaim) || getLexer().is(AsmToken::Dot) ||
+      getLexer().is(AsmToken::LParen)) {
     SMLoc S = Parser.getTok().getLoc();
     const MCExpr *Expr;
     if (parseExpression(Expr))
       return true;
     SMLoc E = SMLoc::getFromPointer(Parser.getTok().getLoc().getPointer() - 1);
 
-    // Check for sdasz80 indexed format: 5(ix) or -3(iy)
+    // sdasz80 puts the displacement before the register: 5(ix) is (ix+5).
     if (getLexer().is(AsmToken::LParen))
       return parseSDASZ80Indexed(Operands, Expr, S);
 
@@ -635,6 +745,24 @@ ParseStatus Z80AsmParser::tryParseRegister(MCRegister &Reg, SMLoc &StartLoc,
 
   Parser.Lex();
   return ParseStatus::Success;
+}
+
+// sdasz80 sym == expr makes sym a global constant.
+bool Z80AsmParser::parseInstruction(ParseInstructionInfo &Info, StringRef Name,
+                                    AsmToken Token, OperandVector &Operands) {
+  if (!isParsingSDAS() || getLexer().isNot(AsmToken::EqualEqual))
+    return parseInstruction(Info, Name, Token.getLoc(), Operands);
+  Parser.Lex(); // Eat '=='
+  MCSymbol *Sym = nullptr;
+  const MCExpr *Value;
+  if (MCParserUtils::parseAssignmentExpression(Token.getString(), true, Parser,
+                                               Sym, Value))
+    return true;
+  if (Sym) {
+    getStreamer().emitAssignment(Sym, Value);
+    getStreamer().emitSymbolAttribute(Sym, MCSA_Global);
+  }
+  return false;
 }
 
 bool Z80AsmParser::parseInstruction(ParseInstructionInfo &Info, StringRef Name,
@@ -679,12 +807,16 @@ bool Z80AsmParser::parseInstruction(ParseInstructionInfo &Info, StringRef Name,
 }
 
 /// Parse sdasz80 directives that differ from standard GNU as.
-/// Currently handles:
-///   .area _CODE  → .section .text
-///   .area _DATA  → .section .data
-///   .area _BSS   → .section .bss
 ParseStatus Z80AsmParser::parseDirective(AsmToken DirectiveID) {
   StringRef IDVal = DirectiveID.getString();
+  // Skip the sdasz80 module and listing directives.
+  if (isParsingSDAS() &&
+      StringSwitch<bool>(IDVal.lower())
+          .Cases({".module", ".title", ".sbttl", ".optsdcc"}, true)
+          .Default(false)) {
+    Parser.eatToEndOfStatement();
+    return ParseStatus::Success;
+  }
   if (IDVal.lower() != ".area")
     return ParseStatus::NoMatch;
 
@@ -697,28 +829,37 @@ ParseStatus Z80AsmParser::parseDirective(AsmToken DirectiveID) {
 
   // Ignore optional flags like "(ABS)" or "(REL,CON)"
   if (getLexer().is(AsmToken::LParen)) {
-    while (getLexer().isNot(AsmToken::EndOfStatement))
+    while (getLexer().isNot(AsmToken::RParen) &&
+           getLexer().isNot(AsmToken::EndOfStatement))
       Parser.Lex();
+    if (Parser.parseToken(AsmToken::RParen, "expected ')'"))
+      return ParseStatus::Failure;
   }
+  if (Parser.parseEOL())
+    return ParseStatus::Failure;
 
-  // Map sdasz80 area names to ELF sections
-  StringRef Section;
-  if (AreaName == "_CODE" || AreaName == "_HOME")
-    Section = ".text";
-  else if (AreaName == "_DATA" || AreaName == "_INITIALIZED")
-    Section = ".data";
-  else if (AreaName == "_BSS")
-    Section = ".bss";
-  else if (AreaName == "_GSINIT" || AreaName == "_GSFINAL")
-    Section = ".init";
-  else
-    Section = ".text"; // default fallback
+  // In sdas, _DATA and _INITIALIZED have no initial values.
+  // In other environments, these areas have initial values.
+  // So we make both uninitialized for sdcc and map both to .data otherwise.
+  bool IsSDCCEnv = getSTI().getTargetTriple().getEnvironment() == Triple::SDCC;
+  StringRef Section =
+      StringSwitch<StringRef>(AreaName)
+          .Cases({"_CODE", "_HOME"}, ".text")
+          .Cases({"_DATA", "_INITIALIZED"}, IsSDCCEnv ? AreaName : ".data")
+          .Case("_BSS", ".bss")
+          .Default(AreaName);
 
-  getStreamer().switchSection(getContext().getELFSection(
-      Section, Section == ".bss" ? ELF::SHT_NOBITS : ELF::SHT_PROGBITS,
-      Section == ".bss"    ? (ELF::SHF_ALLOC | ELF::SHF_WRITE)
-      : Section == ".data" ? (ELF::SHF_ALLOC | ELF::SHF_WRITE)
-                           : (ELF::SHF_ALLOC | ELF::SHF_EXECINSTR)));
+  unsigned Type = ELF::SHT_PROGBITS;
+  unsigned Flags = ELF::SHF_ALLOC | ELF::SHF_EXECINSTR;
+  if (Section == ".data") {
+    Flags = ELF::SHF_ALLOC | ELF::SHF_WRITE;
+  } else if (is_contained({"_DATA", "_INITIALIZED", ".bss"}, Section)) {
+    Type = ELF::SHT_NOBITS;
+    Flags = ELF::SHF_ALLOC | ELF::SHF_WRITE;
+  } else if (Section == "_INITIALIZER") {
+    Flags = ELF::SHF_ALLOC;
+  }
+  getStreamer().switchSection(getContext().getELFSection(Section, Type, Flags));
 
   return ParseStatus::Success;
 }
@@ -731,10 +872,10 @@ bool Z80AsmParser::emit(MCInst &Inst, SMLoc const &Loc, MCStreamer &Out) const {
 
 bool Z80AsmParser::invalidOperand(SMLoc const &Loc,
                                   OperandVector const &Operands,
-                                  uint64_t const &ErrorInfo) {
+                                  uint64_t const &ErrorInfo, const Twine &Msg) {
   SMLoc ErrorLoc = Loc;
 
-  if (ErrorInfo != ~0U) {
+  if (ErrorInfo != ~0ULL) {
     if (ErrorInfo >= Operands.size()) {
       return Error(ErrorLoc, "too few operands for instruction");
     } else {
@@ -745,7 +886,7 @@ bool Z80AsmParser::invalidOperand(SMLoc const &Loc,
     }
   }
 
-  return Error(ErrorLoc, "invalid operand for instruction");
+  return Error(ErrorLoc, Msg);
 }
 
 bool Z80AsmParser::missingFeature(SMLoc const &Loc, uint64_t const &ErrorInfo) {
@@ -756,6 +897,8 @@ bool Z80AsmParser::matchAndEmitInstruction(SMLoc IDLoc, unsigned &Opcode,
                                            OperandVector &Operands,
                                            MCStreamer &Out, uint64_t &ErrorInfo,
                                            bool MatchingInlineAsm) {
+  if (Operands.empty())
+    return false;
   MCInst Inst;
   unsigned MatchResult =
       MatchInstructionImpl(Operands, Inst, ErrorInfo, MatchingInlineAsm);
@@ -766,13 +909,13 @@ bool Z80AsmParser::matchAndEmitInstruction(SMLoc IDLoc, unsigned &Opcode,
   case Match_MissingFeature:
     return missingFeature(IDLoc, ErrorInfo);
   case Match_InvalidOperand:
-  case Match_InvalidPCRel8:
-  case Match_InvalidAddr16:
-    return invalidOperand(IDLoc, Operands, ErrorInfo);
+    return invalidOperand(IDLoc, Operands, ErrorInfo,
+                          "invalid operand for instruction");
   case Match_MnemonicFail:
     return Error(IDLoc, "invalid instruction");
   case Match_immediate:
-    return Error(IDLoc, "immediate operand out of range");
+    return invalidOperand(IDLoc, Operands, ErrorInfo,
+                          "immediate operand out of range");
   default:
     return Error(IDLoc, "invalid instruction");
   }

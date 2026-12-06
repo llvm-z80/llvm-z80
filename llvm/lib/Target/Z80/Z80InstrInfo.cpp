@@ -29,6 +29,7 @@
 #include "llvm/CodeGen/MachineOutliner.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSchedule.h"
+#include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/Support/BranchProbability.h"
@@ -92,11 +93,6 @@ static std::pair<Register, Register> getSubRegs16(Register Reg) {
   }
 }
 
-// Get PUSH opcode for a 16-bit register
-static unsigned getPUSHOpcode(Register Reg) { return Z80::getPushOpcode(Reg); }
-
-static unsigned getPOPOpcode(Register Reg) { return Z80::getPopOpcode(Reg); }
-
 std::optional<DestSourcePair>
 Z80InstrInfo::isCopyInstrImpl(const MachineInstr &MI) const {
   // A copy carrying anything beyond these two operands is not offered. Half
@@ -132,8 +128,8 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
   // Note: EX DE,HL swaps both registers, so the source is also modified.
   // This is safe when the source is dead after this copy.
   // SM83 lacks EX DE,HL; fall through to the 2x LD path below.
-  if (!STI->hasSM83() && ((DestReg == Z80::DE && SrcReg == Z80::HL) ||
-                          (DestReg == Z80::HL && SrcReg == Z80::DE))) {
+  if (!STI->isSM83() && ((DestReg == Z80::DE && SrcReg == Z80::HL) ||
+                         (DestReg == Z80::HL && SrcReg == Z80::DE))) {
     bool SrcDead = KillSrc;
     if (!SrcDead) {
       // KillSrc may not be set for physical register liveins.
@@ -182,8 +178,8 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
        Z80::IR16RegClass.contains(DestReg)) &&
       (Z80::GR16RegClass.contains(SrcReg) ||
        Z80::IR16RegClass.contains(SrcReg))) {
-    unsigned PushOp = getPUSHOpcode(SrcReg);
-    unsigned PopOp = getPOPOpcode(DestReg);
+    unsigned PushOp = Z80::getPushOpcode(SrcReg);
+    unsigned PopOp = Z80::getPopOpcode(DestReg);
     if (PushOp && PopOp) {
       BuildMI(MBB, I, DL, get(PushOp));
       BuildMI(MBB, I, DL, get(PopOp));
@@ -215,11 +211,11 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
 
   // Handle reading SP into HL, IX, IY
   // Z80 has no "LD HL,SP" so we use "LD reg,0; ADD reg,SP"
-  // ADD rr,SP clobbers FLAGS (carry). If FLAGS is live, we wrap with
+  // ADD rr,SP clobbers F (carry). If F is live, we wrap with
   // PUSH AF/POP AF and compensate the offset (+2) for the changed SP.
   if (SrcReg == Z80::SP) {
     const TargetRegisterInfo *TRI = STI->getRegisterInfo();
-    auto FlagsLQ = MBB.computeRegisterLiveness(TRI, Z80::FLAGS, I);
+    auto FlagsLQ = MBB.computeRegisterLiveness(TRI, Z80::F, I);
     bool FlagsLive = (FlagsLQ != MachineBasicBlock::LQR_Dead);
     int SPComp = FlagsLive ? 2 : 0; // SP compensation for PUSH AF
 
@@ -252,7 +248,7 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     }
     // SP → BC or DE: Z80 has no ADD BC,SP / ADD DE,SP, so route through HL.
     // PUSH HL; LD HL,N; ADD HL,SP; LD r,H; LD r,L; POP HL
-    // N compensates for PUSH HL (and PUSH AF if FLAGS is live).
+    // N compensates for PUSH HL (and PUSH AF if F is live).
     if (DestReg == Z80::BC || DestReg == Z80::DE) {
       Register DstHi = (DestReg == Z80::BC) ? Z80::B : Z80::D;
       Register DstLo = (DestReg == Z80::BC) ? Z80::C : Z80::E;
@@ -297,7 +293,7 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
           }
         } else {
           Register ScratchReg = SrcIsIndexHi ? Z80::D : Z80::E;
-          BuildMI(MBB, I, DL, get(Z80::PUSH_DE));
+          Z80::emitPairSavePush(MBB, I, DL, *this, Z80::DE);
           BuildMI(MBB, I, DL, get(PushOp));
           BuildMI(MBB, I, DL, get(Z80::POP_DE));
           Z80::buildLD8(MBB, I, DL, *this, DestReg, ScratchReg);
@@ -328,7 +324,7 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
       Register TargetReg = DstIsIndexHi ? Z80::H : Z80::L;
 
       if (SrcReg == Z80::H || SrcReg == Z80::L) {
-        BuildMI(MBB, I, DL, get(Z80::PUSH_AF));
+        Z80::emitPairSavePush(MBB, I, DL, *this, Z80::AF);
         Z80::buildLD8(MBB, I, DL, *this, Z80::A, SrcReg);
         Z80::emitHLSavePush(MBB, I, DL, *this);
         BuildMI(MBB, I, DL, get(PushIR));
@@ -544,12 +540,13 @@ int Z80InstrInfo::getSPAdjust(const MachineInstr &MI) const {
 
 int Z80InstrInfo::getSpillPushDepth(
     MachineBasicBlock::const_iterator MI) const {
-  if (!MI->getMF()->getInfo<Z80FunctionInfo>()->HasSpillPush)
+  const auto *FuncInfo = MI->getMF()->getInfo<Z80FunctionInfo>();
+  if (!FuncInfo->HasSpillPush)
     return 0;
 
-  int Depth = 0;
-  for (MachineBasicBlock::const_iterator I = MI->getParent()->begin(); I != MI;
-       ++I)
+  const MachineBasicBlock &MBB = *MI->getParent();
+  int Depth = FuncInfo->SpillPushDepthOnEntry.lookup(&MBB);
+  for (MachineBasicBlock::const_iterator I = MBB.begin(); I != MI; ++I)
     if (I->getOpcode() == Z80::SPILL_PUSH)
       Depth += 2;
     else if (I->getOpcode() == Z80::SPILL_POP)
@@ -600,7 +597,7 @@ static InstrSeq buildStackRelease(MachineFunction &MF, const DebugLoc &DL,
                                   unsigned Amount, const LiveRegUnits &Live) {
   const auto &STI = MF.getSubtarget<Z80Subtarget>();
   const Z80InstrInfo &TII = *STI.getInstrInfo();
-  bool IsSM83 = STI.hasSM83();
+  bool IsSM83 = STI.isSM83();
   auto Append = [&](InstrSeq &Seq, unsigned Opc,
                     MCRegister Dst = MCRegister()) {
     MachineInstrBuilder MIB = Dst ? BuildMI(MF, DL, TII.get(Opc), Dst)
@@ -706,6 +703,23 @@ void Z80InstrInfo::releaseStack(MachineBasicBlock &MBB,
     MBB.insert(I, MI);
 }
 
+/// Find a register that the callee-pop return \p MI may overwrite.
+static MCRegister findDeadCallerSavedReg(const MachineInstr &MI,
+                                         const Z80Subtarget &STI) {
+  LiveRegUnits UsedRegs(*STI.getRegisterInfo());
+  // addLiveOuts counts every callee-saved register, saved or not.
+  UsedRegs.addLiveOuts(*MI.getParent());
+  UsedRegs.stepBackward(MI);
+  // POP AF on SM83 clears the low four bits of F.
+  static constexpr MCPhysReg SM83Regs[] = {Z80::HL, Z80::BC, Z80::DE};
+  static constexpr MCPhysReg Z80Regs[] = {Z80::HL, Z80::BC, Z80::DE, Z80::AF,
+                                          Z80::IY};
+  for (MCPhysReg Reg : STI.isSM83() ? ArrayRef(SM83Regs) : ArrayRef(Z80Regs))
+    if (UsedRegs.available(Reg))
+      return Reg;
+  return MCRegister();
+}
+
 // A frame slot access says whether it is volatile in its memory operand, and
 // the pseudo selection built carries it. Whatever performs the access in the
 // pseudo's place has to keep saying so, or a volatile local is
@@ -752,8 +766,8 @@ namespace {
 struct AccPseudo {
   unsigned Pseudo;
   unsigned Real;
-  // The operand the real instruction takes besides A.
-  enum { Operand, SelfA, NoOperand } Form;
+  // The explicit operands of the real instruction.
+  enum { Operand, SelfA, NoOperand, RegA } Form;
 };
 } // namespace
 
@@ -776,7 +790,7 @@ static const AccPseudo AccPseudos[] = {
     {Z80::CPL_Ac, Z80::CPL, AccPseudo::NoOperand},
     {Z80::RLCA_Ac, Z80::RLCA, AccPseudo::NoOperand},
     {Z80::RRCA_Ac, Z80::RRCA, AccPseudo::NoOperand},
-    {Z80::SWAP_Ac, Z80::SWAP_A, AccPseudo::NoOperand},
+    {Z80::SWAP_Ac, Z80::SWAP_r, AccPseudo::RegA},
     {Z80::SM83_LD_Ac_nnind, Z80::SM83_LD_A_nnind, AccPseudo::Operand},
     {Z80::SM83_LDH_Ac_nind, Z80::SM83_LDH_A_nind, AccPseudo::Operand},
     {Z80::SM83_LD_nnind_Ac, Z80::SM83_LD_nnind_A, AccPseudo::Operand},
@@ -931,21 +945,21 @@ bool Z80InstrInfo::optimizeCompareInstr(MachineInstr &CmpInstr, Register SrcReg,
 
   const TargetRegisterInfo *TRI = STI->getRegisterInfo();
   for (auto I = std::next(Def->getIterator()); &*I != &CmpInstr; ++I)
-    if (I->modifiesRegister(Z80::FLAGS, TRI) || I->isCall() ||
+    if (I->modifiesRegister(Z80::F, TRI) || I->isCall() ||
         I->hasUnmodeledSideEffects() ||
-        (FlagForm && I->readsRegister(Z80::FLAGS, TRI)))
+        (FlagForm && I->readsRegister(Z80::F, TRI)))
       return false;
 
   bool Redefined = false;
   for (MachineBasicBlock::iterator I = std::next(CmpInstr.getIterator()),
                                    E = MBB.end();
        I != E && !Redefined; ++I) {
-    if (I->readsRegister(Z80::FLAGS, TRI) && !isAnsweredBy(*I, Kind))
+    if (I->readsRegister(Z80::F, TRI) && !isAnsweredBy(*I, Kind))
       return false;
-    Redefined = I->modifiesRegister(Z80::FLAGS, TRI);
+    Redefined = I->modifiesRegister(Z80::F, TRI);
   }
   if (!Redefined && any_of(MBB.successors(), [](const MachineBasicBlock *S) {
-        return S->isLiveIn(Z80::FLAGS);
+        return S->isLiveIn(Z80::F);
       }))
     return false;
 
@@ -973,9 +987,62 @@ bool Z80InstrInfo::optimizeCompareInstr(MachineInstr &CmpInstr, Register SrcReg,
     Def->eraseFromParent();
     return true;
   }
-  if (MachineOperand *FlagsDef = Def->findRegisterDefOperand(Z80::FLAGS, TRI))
+  if (MachineOperand *FlagsDef = Def->findRegisterDefOperand(Z80::F, TRI))
     FlagsDef->setIsDead(false);
   return true;
+}
+
+// Load the pair at (HL) into Dst.
+void Z80::emitLoad16HLind(MachineBasicBlock &MBB,
+                          MachineBasicBlock::iterator MI, MCRegister Dst,
+                          const TargetInstrInfo &TII,
+                          const TargetRegisterInfo *TRI) {
+  DebugLoc DL = MI->getDebugLoc();
+  MachineBasicBlock::iterator Next = std::next(MI);
+  // Dst is BC or DE.
+  if (Dst != Z80::HL) {
+    // LD lo,(HL); INC HL; LD hi,(HL); + DEC HL; (if necessary)
+    Z80::buildLoadHL(MBB, MI, DL, TII, TRI->getSubReg(Dst, Z80::sub_lo));
+    Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
+    Z80::buildLoadHL(MBB, MI, DL, TII, TRI->getSubReg(Dst, Z80::sub_hi));
+    if (Z80::isLiveAt(MBB, Next, Z80::HL, TRI))
+      Z80::buildIncDec16(MBB, MI, DL, TII, Z80::DEC_rr, Z80::HL);
+    return;
+  }
+
+  bool IsSM83 = MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83();
+  // Dst is HL and A is free.
+  if (!Z80::isLiveAt(MBB, Next, Z80::A, TRI)) {
+    if (IsSM83) {
+      // LD A,(HL+); LD H,(HL); LD L,A
+      BuildMI(MBB, MI, DL, TII.get(Z80::LD_A_HLI));
+    } else {
+      // LD A,(HL); INC HL; LD H,(HL); LD L,A
+      Z80::buildLoadHL(MBB, MI, DL, TII, Z80::A);
+      Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
+    }
+    Z80::buildLoadHL(MBB, MI, DL, TII, Z80::H);
+    Z80::buildLD8(MBB, MI, DL, TII, Z80::L, Z80::A);
+    return;
+  }
+
+  // Dst is HL and A is live.
+  // SM83: LD C,(HL); INC HL; LD B,(HL); LD L,C; LD H,B
+  // Z80: LD E,(HL); INC HL; LD D,(HL); EX DE,HL
+  MCRegister Tmp = IsSM83 ? Z80::BC : Z80::DE;
+  MCRegister Other = IsSM83 ? Z80::DE : Z80::BC;
+  if (Z80::isLiveAt(MBB, Next, Tmp, TRI) &&
+      !Z80::isLiveAt(MBB, Next, Other, TRI))
+    Tmp = Other;
+  bool Save = Z80::isLiveAt(MBB, Next, Tmp, TRI);
+  if (Save)
+    Z80::emitPairSavePush(MBB, MI, DL, TII, Tmp);
+  Z80::buildLoadHL(MBB, MI, DL, TII, TRI->getSubReg(Tmp, Z80::sub_lo));
+  Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
+  Z80::buildLoadHL(MBB, MI, DL, TII, TRI->getSubReg(Tmp, Z80::sub_hi));
+  TII.copyPhysReg(MBB, MI, DL, Z80::HL, Tmp, /*KillSrc=*/true);
+  if (Save)
+    BuildMI(MBB, MI, DL, TII.get(Z80::getPopOpcode(Tmp)));
 }
 
 bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
@@ -999,6 +1066,10 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
       MIB.add(MI.getOperand(MI.getNumExplicitOperands() - 1));
     else if (P->Form == AccPseudo::SelfA)
       MIB.addReg(Z80::A, getUndefRegState(Undef));
+    else if (P->Form == AccPseudo::RegA)
+      MIB.addReg(Z80::A, RegState::Define |
+                             getDeadRegState(MI.registerDefIsDead(Z80::A, TRI)))
+          .addReg(Z80::A, getUndefRegState(Undef));
     for (MachineOperand &MO : MIB->implicit_operands()) {
       if (MO.isDef())
         MO.setIsDead(MI.registerDefIsDead(MO.getReg(), TRI));
@@ -1020,7 +1091,9 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     Register Reg = MI.getOperand(0).getReg();
     MachineInstr *Push = BuildMI(MBB, MI, DL, get(Z80::getPushOpcode(Reg)));
     if (MI.getOperand(0).isKill())
-      Push->addRegisterKilled(Reg, TRI);
+      for (MachineOperand &MO : Push->implicit_operands())
+        if (MO.isUse() && TRI->regsOverlap(MO.getReg(), Reg))
+          MO.setIsKill();
     MI.eraseFromParent();
     return true;
   }
@@ -1029,7 +1102,9 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     Register Reg = MI.getOperand(0).getReg();
     MachineInstr *Pop = BuildMI(MBB, MI, DL, get(Z80::getPopOpcode(Reg)));
     if (MI.getOperand(0).isDead())
-      Pop->addRegisterDead(Reg, TRI);
+      for (MachineOperand &MO : Pop->implicit_operands())
+        if (MO.isDef() && TRI->regsOverlap(MO.getReg(), Reg))
+          MO.setIsDead();
     MI.eraseFromParent();
     return true;
   }
@@ -1045,26 +1120,6 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
       BuildMI(MBB, MI, DL,
               get(Addr == Z80::BC ? Z80::LD_A_BCind : Z80::LD_A_DEind));
     }
-    MI.eraseFromParent();
-    return true;
-  }
-
-  case Z80::IN8_C:
-  case Z80::OUT8_C: {
-    // IN r,(C) and OUT (C),r name their register in the opcode.
-    static const MCPhysReg Regs[] = {Z80::B, Z80::C, Z80::D, Z80::E,
-                                     Z80::H, Z80::L, Z80::A};
-    static const unsigned InOpcs[] = {Z80::IN_B_C, Z80::IN_C_C, Z80::IN_D_C,
-                                      Z80::IN_E_C, Z80::IN_H_C, Z80::IN_L_C,
-                                      Z80::IN_A_C};
-    static const unsigned OutOpcs[] = {Z80::OUT_C_B, Z80::OUT_C_C, Z80::OUT_C_D,
-                                       Z80::OUT_C_E, Z80::OUT_C_H, Z80::OUT_C_L,
-                                       Z80::OUT_C_A};
-    const MCPhysReg *It = find(Regs, MI.getOperand(0).getReg());
-    assert(It != std::end(Regs) && "IN/OUT register outside GR8");
-    unsigned Idx = It - std::begin(Regs);
-    BuildMI(MBB, MI, DL,
-            get(MI.getOpcode() == Z80::IN8_C ? InOpcs[Idx] : OutOpcs[Idx]));
     MI.eraseFromParent();
     return true;
   }
@@ -1107,6 +1162,23 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
                    : Src == Z80::BC ? Z80::LD_nnind_BC
                                     : Z80::LD_nnind_DE;
     BuildMI(MBB, MI, DL, get(Opc)).add(MI.getOperand(0));
+    MI.eraseFromParent();
+    return true;
+  }
+
+  case Z80::LOAD16_IND:
+    Z80::emitLoad16HLind(MBB, MI, MI.getOperand(0).getReg(), *this, TRI);
+    MI.eraseFromParent();
+    return true;
+
+  case Z80::STORE16_IND: {
+    // LD (HL),lo; INC HL; LD (HL),hi; + DEC HL; (if necessary)
+    Register Src = MI.getOperand(0).getReg();
+    Z80::buildStoreHL(MBB, MI, DL, *this, TRI->getSubReg(Src, Z80::sub_lo));
+    Z80::buildIncDec16(MBB, MI, DL, *this, Z80::INC_rr, Z80::HL);
+    Z80::buildStoreHL(MBB, MI, DL, *this, TRI->getSubReg(Src, Z80::sub_hi));
+    if (Z80::isLiveAt(MBB, std::next(MI.getIterator()), Z80::HL, TRI))
+      Z80::buildIncDec16(MBB, MI, DL, *this, Z80::DEC_rr, Z80::HL);
     MI.eraseFromParent();
     return true;
   }
@@ -1367,7 +1439,7 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
   case Z80::CMP16_FLAGS: {
     // 8-bit SUB/SBC chain for 16-bit unsigned comparison.
     // LD A,lhs_lo; SUB rhs_lo; LD A,lhs_hi; SBC A,rhs_hi
-    // Does NOT clobber HL/DE. Only clobbers A and FLAGS.
+    // Does NOT clobber HL/DE. Only clobbers A and F.
     Register LHSReg = MI.getOperand(0).getReg();
     Register RHSReg = MI.getOperand(1).getReg();
     Register LhsLo = TRI->getSubReg(LHSReg, Z80::sub_lo);
@@ -1441,7 +1513,7 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
   case Z80::SUB_HL_rr: {
     // 16-bit subtraction: HL = HL - rr (no borrow in).
     Register RHS = MI.getOperand(0).getReg();
-    if (STI->hasSM83()) {
+    if (STI->isSM83()) {
       // SM83: byte-by-byte SUB/SBC (no 16-bit SBC HL,rr instruction).
       // LD A,L; SUB lo; LD L,A; LD A,H; SBC A,hi; LD H,A
       auto [Lo, Hi] = getSubRegs16(RHS);
@@ -1452,7 +1524,7 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
       Z80::buildAlu8(MBB, MI, DL, *this, Z80::SBC_A_r, Hi);
       Z80::buildLD8(MBB, MI, DL, *this, Z80::H, Z80::A);
     } else {
-      // Z80: AND A; SBC HL,rr — atomic to prevent FLAGS clobbering.
+      // Z80: AND A; SBC HL,rr — atomic to prevent F clobbering.
       Z80::markUndefUse(Z80::buildAlu8(MBB, MI, DL, *this, Z80::AND_r, Z80::A),
                         Z80::A);
       Z80::buildAdcSbcHL(MBB, MI, DL, *this, Z80::SBC_HL_rr, RHS);
@@ -1473,7 +1545,7 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
       Z80::buildLD8(MBB, MI, DL, *this, Z80::A, CarryReg);
     }
     BuildMI(MBB, MI, DL, get(Z80::RRCA));
-    if (STI->hasSM83()) {
+    if (STI->isSM83()) {
       // SM83: byte-by-byte ADC (carry flag set by RRCA above).
       // LD A,L; ADC A,lo; LD L,A; LD A,H; ADC A,hi; LD H,A
       auto [Lo, Hi] = getSubRegs16(RHS);
@@ -1503,7 +1575,7 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
       Z80::buildLD8(MBB, MI, DL, *this, Z80::A, BorrowReg);
     }
     BuildMI(MBB, MI, DL, get(Z80::RRCA));
-    if (STI->hasSM83()) {
+    if (STI->isSM83()) {
       // SM83: byte-by-byte SBC (borrow flag set by RRCA above).
       // LD A,L; SBC A,lo; LD L,A; LD A,H; SBC A,hi; LD H,A
       auto [Lo, Hi] = getSubRegs16(RHS);
@@ -1527,14 +1599,14 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     Register Tmp = MI.getOperand(1).getReg();
     Register RHS = MI.getOperand(2).getReg();
     auto [TmpLo, TmpHi] = getSubRegs16(Tmp);
-    if (!STI->hasSM83()) {
+    if (!STI->isSM83()) {
       // The overflow is P/V, bit 2 of F.
       Z80::markUndefUse(Z80::buildAlu8(MBB, MI, DL, *this, Z80::AND_r, Z80::A),
                         Z80::A);
       Z80::buildAdcSbcHL(MBB, MI, DL, *this,
                          IsSub ? Z80::SBC_HL_rr : Z80::ADC_HL_rr, RHS);
       BuildMI(MBB, MI, DL, get(Z80::PUSH_AF));
-      BuildMI(MBB, MI, DL, get(getPOPOpcode(Tmp)));
+      BuildMI(MBB, MI, DL, get(Z80::getPopOpcode(Tmp)));
       Z80::buildLD8(MBB, MI, DL, *this, Z80::A, TmpLo);
       BuildMI(MBB, MI, DL, get(Z80::RRCA));
       BuildMI(MBB, MI, DL, get(Z80::RRCA));
@@ -1588,11 +1660,9 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     MCContext &Ctx = MF.getContext();
     MCSymbol *Sym = Ctx.getOrCreateSymbol("__call_iy");
     auto NewMI = BuildMI(MBB, MI, DL, get(Z80::CALL_nn)).addSym(Sym);
-    // Copy implicit operands (argument registers)
-    for (const MachineOperand &MO : MI.implicit_operands()) {
-      if (MO.isReg() && MO.isUse())
-        NewMI.addReg(MO.getReg(), RegState::Implicit);
-    }
+    // Move the pseudo's operands over to the CALL_nn.
+    for (const MachineOperand &MO : MI.implicit_operands())
+      NewMI.add(MO);
     MI.eraseFromParent();
     return true;
   }
@@ -1605,73 +1675,40 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     MCContext &Ctx = MF.getContext();
     MCSymbol *Sym = Ctx.getOrCreateSymbol("__call_hl");
     auto NewMI = BuildMI(MBB, MI, DL, get(Z80::CALL_nn)).addSym(Sym);
-    for (const MachineOperand &MO : MI.implicit_operands()) {
-      if (MO.isReg() && MO.isUse())
-        NewMI.addReg(MO.getReg(), RegState::Implicit);
-    }
+    // Move the pseudo's operands over to the CALL_nn.
+    for (const MachineOperand &MO : MI.implicit_operands())
+      NewMI.add(MO);
     MI.eraseFromParent();
     return true;
   }
 
   case Z80::RET_CLEANUP: {
-    // Callee-cleanup return: pop return address, skip N bytes of stack args,
-    // then return via indirect jump.
+    // Callee-cleanup return: pop the return address, skip the stack arguments,
+    // then return to the address.
     unsigned Amount = MI.getOperand(0).getImm();
-    // SM83's ADD SP,e takes a signed 8-bit displacement, so a cleanup of more
-    // than 127 bytes has to be split across several adds.
-    auto addToSP = [&](unsigned Bytes) {
-      while (Bytes) {
-        unsigned Step = std::min(Bytes, 127u);
-        BuildMI(MBB, MI, DL, get(Z80::ADD_SP_e)).addImm(Step);
-        Bytes -= Step;
-      }
-    };
     MachineInstrBuilder Term;
     if (Amount == 0) {
       Term = BuildMI(MBB, MI, DL, get(Z80::RET));
-    } else if (STI->hasSM83() && MI.readsRegister(Z80::HL, TRI)) {
-      // SM83 with an i32/float return: the z88dk classic conventions bring it
-      // back in HLDE, and SM83's only indirect jump goes through HL, so the
-      // usual scratch would destroy the high word.  Return through the stack
-      // instead, on BC, which is not part of a return in that family.
-      // POP BC; ADD SP,e; PUSH BC; RET
-      BuildMI(MBB, MI, DL, get(Z80::POP_BC));
-      addToSP(Amount);
-      BuildMI(MBB, MI, DL, get(Z80::PUSH_BC));
-      Term = BuildMI(MBB, MI, DL, get(Z80::RET));
-    } else if (STI->hasSM83()) {
-      // SM83: POP HL; ADD SP,e; JP (HL)
-      BuildMI(MBB, MI, DL, get(Z80::POP_HL));
-      addToSP(Amount);
-      Term = BuildMI(MBB, MI, DL, get(Z80::JP_HLind));
-    } else if (Amount <= 8) {
-      // Z80 small: POP BC; INC SP × N; PUSH BC; RET
-      // Use BC (not HL) because HL may hold i32/float return high word.
-      // BC is caller-saved and never part of any Z80 return value.
-      BuildMI(MBB, MI, DL, get(Z80::POP_BC));
-      for (unsigned i = 0; i < Amount; ++i)
-        BuildMI(MBB, MI, DL, get(Z80::INC_SP));
-      BuildMI(MBB, MI, DL, get(Z80::PUSH_BC));
-      Term = BuildMI(MBB, MI, DL, get(Z80::RET));
-    } else if (MI.readsRegister(Z80::HL, TRI)) {
-      // Z80 large with an i32/float return: the value travels in HLDE (the
-      // SDCC float exception makes such functions callee-cleanup), so the
-      // usual HL scratch would destroy it. Use IY, which calls already
-      // declare clobbered.
-      BuildMI(MBB, MI, DL, get(Z80::POP_BC));
-      BuildMI(MBB, MI, DL, get(Z80::LD_IY_nn)).addImm(Amount);
-      BuildMI(MBB, MI, DL, get(Z80::ADD_IY_SP));
-      BuildMI(MBB, MI, DL, get(Z80::LD_SP_IY));
-      BuildMI(MBB, MI, DL, get(Z80::PUSH_BC));
-      Term = BuildMI(MBB, MI, DL, get(Z80::RET));
     } else {
-      // Z80 large: POP BC; LD HL,N; ADD HL,SP; LD SP,HL; PUSH BC; RET
-      BuildMI(MBB, MI, DL, get(Z80::POP_BC));
-      Z80::buildLD16n(MBB, MI, DL, *this, Z80::HL).addImm(Amount);
-      BuildMI(MBB, MI, DL, get(Z80::ADD_HL_SP));
-      BuildMI(MBB, MI, DL, get(Z80::LD_SP_HL));
-      BuildMI(MBB, MI, DL, get(Z80::PUSH_BC));
-      Term = BuildMI(MBB, MI, DL, get(Z80::RET));
+      MCRegister PopReg = findDeadCallerSavedReg(MI, *STI);
+      if (!PopReg) {
+        const Function &F = MBB.getParent()->getFunction();
+        F.getContext().diagnose(DiagnosticInfoUnsupported(
+            F, "cannot pop the stack arguments on return, since every "
+               "register pair is kept for callers or returns the result"));
+        PopReg = Z80::BC;
+      }
+      // POP rr; <SP adjustment>; PUSH rr; RET
+      // POP HL; <SP adjustment>; JP (HL) (if rr is HL)
+      MachineInstr *Pop = BuildMI(MBB, MI, DL, get(Z80::getPopOpcode(PopReg)));
+      if (PopReg == Z80::HL) {
+        Term = BuildMI(MBB, MI, DL, get(Z80::JP_HLind));
+      } else {
+        BuildMI(MBB, MI, DL, get(Z80::getPushOpcode(PopReg)));
+        Term = BuildMI(MBB, MI, DL, get(Z80::RET));
+      }
+      // Insert the SP adjustment last. releaseStack then counts rr as live.
+      releaseStack(MBB, std::next(Pop->getIterator()), DL, Amount);
     }
     // Uses only; the instructions built above declare their own defs.
     for (const MachineOperand &MO : MI.implicit_operands())
@@ -2012,20 +2049,12 @@ bool Z80InstrInfo::shouldHoist(const MachineInstr &MI,
 unsigned Z80InstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   unsigned Opcode = MI.getOpcode();
 
-  // ADD_HL_FI / SUB_HL_FI are expanded during eliminateFrameIndex (PEI),
-  // which runs before BranchRelaxation. By the time branch distances matter,
-  // these pseudos no longer exist. Return the FP-mode size (10B) as a
-  // reasonable estimate for any pre-PEI pass that queries instruction size.
-  // SP-relative mode expands to ~16B but is uncommon.
-  if (Opcode == Z80::ADD_HL_FI || Opcode == Z80::SUB_HL_FI)
-    return 10;
-
   // Inline-runtime pseudos expand to multiple MBBs after BranchRelaxation.
   // Report exact expanded sizes so BranchRelaxation can make precise decisions.
   // SM83 expansions are larger due to lacking ADC HL,HL / SBC HL,DE / EX DE,HL
   // / DJNZ and requiring byte-wise emulation + PUSH/POP AF for counter.
   {
-    bool IsSM83 = STI->hasSM83();
+    bool IsSM83 = STI->isSM83();
     // clang-format off
     switch (Opcode) {
     case Z80::MUL16:  return IsSM83 ? 24 : 20;
@@ -2056,20 +2085,6 @@ unsigned Z80InstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     case Z80::TCRETURN_C_nn: return 3;
     case Z80::TCRETURN_IY: return 2;
     case Z80::TCRETURN_HL: return 1;
-    // Callee-cleanup return.  The sequences are in expandPostRAPseudoImpl;
-    // SM83 needs one ADD SP,e per 127 bytes because the displacement is
-    // signed 8-bit.
-    case Z80::RET_CLEANUP: {
-      unsigned Amount = MI.getOperand(0).getImm();
-      if (Amount == 0)
-        return 1;
-      bool ReadsHL = MI.readsRegister(Z80::HL, STI->getRegisterInfo());
-      if (IsSM83)
-        return (ReadsHL ? 3 : 2) + 2 * ((Amount + 126) / 127);
-      if (Amount <= 8)
-        return 3 + Amount;
-      return ReadsHL ? 11 : 8;
-    }
     case Z80::UADDSAT8: return 5;
     case Z80::USUBSAT8: return 4;
     case Z80::SADDSAT8:
@@ -2079,131 +2094,7 @@ unsigned Z80InstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     // clang-format on
   }
 
-  // Handle pseudo-instructions that have no encoding
-  if (MI.isDebugInstr() || MI.isLabel() || MI.isPseudo())
-    return 0;
-
-  // COPY is a pseudo that gets eliminated
-  if (Opcode == TargetOpcode::COPY)
-    return 0;
-
-  // PHI nodes get eliminated
-  if (Opcode == TargetOpcode::PHI)
-    return 0;
-
-  // Get the MCInstrDesc for size info
-  const MCInstrDesc &Desc = MI.getDesc();
-
-  // If the instruction has a fixed size from TableGen, use it
-  unsigned Size = Desc.getSize();
-  if (Size != 0)
-    return Size;
-
-  // Default sizes for Z80 instructions
-  switch (Opcode) {
-  // Single-byte instructions (most 8-bit ops, register-to-register)
-  case Z80::NOP:
-  case Z80::HALT:
-  case Z80::RET:
-  case Z80::LD_r_r:
-  case Z80::LD_r_HLind:
-  case Z80::LD_HLind_r:
-  case Z80::ADD_A_r:
-  case Z80::SUB_r:
-  case Z80::AND_r:
-  case Z80::OR_r:
-  case Z80::XOR_r:
-  case Z80::CP_r:
-  case Z80::INC_r:
-  case Z80::DEC_r:
-  case Z80::INC_rr:
-  case Z80::INC_SP:
-  case Z80::DEC_rr:
-  case Z80::DEC_SP:
-  case Z80::ADD_HL_rr:
-  case Z80::ADD_HL_HL:
-  case Z80::ADD_HL_SP:
-  case Z80::PUSH_AF:
-  case Z80::PUSH_BC:
-  case Z80::PUSH_DE:
-  case Z80::PUSH_HL:
-  case Z80::POP_AF:
-  case Z80::POP_BC:
-  case Z80::POP_DE:
-  case Z80::POP_HL:
-  case Z80::RLCA:
-  case Z80::RRCA:
-  case Z80::RLA:
-  case Z80::RRA:
-  case Z80::SCF:
-  case Z80::CCF:
-  case Z80::ADC_A_r:
-  case Z80::SBC_A_r:
-    return 1;
-
-  // Two-byte instructions (with immediate or CB prefix)
-  case Z80::LD_r_n:
-  case Z80::ADD_A_n:
-  case Z80::SUB_n:
-  case Z80::AND_n:
-  case Z80::OR_n:
-  case Z80::XOR_n:
-  case Z80::CP_n:
-  case Z80::SLA_r:
-  case Z80::SRA_r:
-  case Z80::SRL_r:
-  case Z80::SBC_HL_rr:
-  case Z80::SBC_HL_SP:
-  case Z80::ADC_HL_rr:
-  case Z80::ADC_HL_SP:
-  case Z80::PUSH_IX:
-  case Z80::PUSH_IY:
-  case Z80::POP_IX:
-  case Z80::POP_IY:
-    return 2;
-
-  // Three-byte instructions (JP nn, CALL nn, LD rr,nn)
-  // Also SUB_HL_xx pseudos (AND A=1 + SBC HL,xx=2 = 3 bytes)
-  case Z80::JP_nn:
-  case Z80::JP_Z_nn:
-  case Z80::JP_NZ_nn:
-  case Z80::JP_C_nn:
-  case Z80::JP_NC_nn:
-  case Z80::CALL_nn:
-  case Z80::LD_rr_nn:
-  case Z80::LD_SP_nn:
-  case Z80::SUB_HL_rr: // AND A(1) + SBC HL,rr(2) = 3
-    return 3;
-
-  case Z80::CMP16_FLAGS: // LD A,lo(1) + SUB lo(1) + LD A,hi(1) + SBC A,hi(1) =
-                         // 4
-  case Z80::CMP16_SBC_FLAGS: // LD A,lo(1) + SBC A,lo(1) + LD A,hi(1) + SBC
-                             // A,hi(1) = 4
-    return 4;
-
-  case Z80::LOAD8_IND:  // LD A,(rr) = 1
-  case Z80::STORE8_IND: // LD (rr),A = 1
-    return 1;
-
-  case Z80::IN8_C:  // IN r,(C) = 2
-  case Z80::OUT8_C: // OUT (C),r = 2
-    return 2;
-
-  // Z80: AND A(1) + ADC/SBC HL,rr(2) + PUSH(1) + POP(1) + LD(1) + RRCA x2(2) +
-  // AND n(2) = 10. SM83: 13 x 1-byte + AND n(2) = 15.
-  case Z80::SADDO16:
-  case Z80::SSUBO16:
-    return STI->hasSM83() ? 15 : 10;
-
-  // Four-byte instructions (IX/IY indexed)
-  case Z80::LD_IX_nn:
-  case Z80::LD_IY_nn:
-    return 4;
-
-  default:
-    // For unknown instructions, return a safe default
-    return 3;
-  }
+  return MI.getDesc().getSize();
 }
 
 bool Z80InstrInfo::isBranchOffsetInRange(unsigned BranchOpc,

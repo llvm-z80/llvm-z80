@@ -12,7 +12,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "Z80.h"
-#include "Z80Combiner.h"
 #include "Z80Subtarget.h"
 #include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/Combiner.h"

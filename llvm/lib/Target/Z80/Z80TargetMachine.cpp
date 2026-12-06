@@ -13,6 +13,7 @@
 #include "Z80TargetMachine.h"
 
 #include "llvm/CodeGen/CodeGenTargetMachineImpl.h"
+#include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/IRTranslator.h"
 #include "llvm/CodeGen/GlobalISel/InstructionSelect.h"
 #include "llvm/CodeGen/GlobalISel/Legalizer.h"
@@ -41,7 +42,6 @@
 #include "Z80AccumulatorCopies.h"
 #include "Z80BranchCleanup.h"
 #include "Z80CheckUnsupported.h"
-#include "Z80Combiner.h"
 #include "Z80DanglingDebugCleanup.h"
 #include "Z80ExpandPseudo.h"
 #include "Z80FixupImplicitDefs.h"
@@ -114,7 +114,7 @@ Z80TargetMachine::Z80TargetMachine(const Target &T, const Triple &TT,
                                selectZ80CPU(CPU, TT), FS, Options,
                                Reloc::Static,
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
-      SubTarget(TT, selectZ80CPU(CPU, TT).str(), FS.str(), *this) {
+      SubTarget(TT, selectZ80CPU(CPU, TT), FS, *this) {
   this->TLOF = std::make_unique<Z80TargetObjectFile>();
 
   initAsmInfo();
@@ -201,7 +201,6 @@ public:
   }
 
   void addIRPasses() override;
-  bool addPreISel() override;
   bool addIRTranslator() override;
   void addPreLegalizeMachineIR() override;
   bool addLegalizeMachineIR() override;
@@ -219,11 +218,17 @@ public:
 
   void addPreSched2() override;
   void addPreEmitPass() override;
+
+  std::unique_ptr<CSEConfigBase> getCSEConfig() const override;
 };
 } // namespace
 
 TargetPassConfig *Z80TargetMachine::createPassConfig(PassManagerBase &PM) {
   return new Z80PassConfig(*this, PM);
+}
+
+std::unique_ptr<CSEConfigBase> Z80PassConfig::getCSEConfig() const {
+  return getStandardCSEConfigForOpt(TM->getOptLevel());
 }
 
 void Z80PassConfig::addIRPasses() {
@@ -245,8 +250,6 @@ void Z80PassConfig::addIRPasses() {
   }
 }
 
-bool Z80PassConfig::addPreISel() { return false; }
-
 bool Z80PassConfig::addIRTranslator() {
   addPass(new IRTranslator(getOptLevel()));
   return false;
@@ -265,10 +268,8 @@ bool Z80PassConfig::addLegalizeMachineIR() {
 }
 
 void Z80PassConfig::addPreRegBankSelect() {
-  // Post-legalization combiner must run at all optimization levels.
-  // It contains correctness rules (z80_cross_size_copy, merge_combines)
-  // that are required for instruction selection to succeed.
-  addPass(createZ80PostLegalizerCombiner());
+  if (getOptLevel() != CodeGenOptLevel::None)
+    addPass(createZ80PostLegalizerCombiner());
   addPass(createZ80LowerSelectPass());
   addPass(createZ80DanglingDebugCleanupPass());
 }
@@ -302,10 +303,6 @@ void Z80PassConfig::addOptimizedRegAlloc() {
     // Run the coalescer twice to coalesce RMW patterns revealed by the first
     // coalesce.
     insertPass(&llvm::TwoAddressInstructionPassID, &llvm::RegisterCoalescerID);
-
-    // Re-run Live Intervals after coalescing to renumber the contained values.
-    // This can allow constant rematerialization after aggressive coalescing.
-    insertPass(&llvm::MachineSchedulerID, &llvm::LiveIntervalsID);
   }
   TargetPassConfig::addOptimizedRegAlloc();
 }
@@ -328,10 +325,6 @@ bool Z80PassConfig::addRegAssignAndRewriteOptimized() {
 }
 
 void Z80PassConfig::addPreSched2() {
-  // Lower control flow pseudos.
-  addPass(&FinalizeISelID);
-  // Lower pseudos produced by control flow pseudos.
-  addPass(&ExpandPostRAPseudosID);
   // Copy lowering leaves the halves of a pair copy declared on the wrong one
   // of the two byte moves. See Z80FixupImplicitDefs.cpp.
   addPass(createZ80FixupImplicitDefsPass());

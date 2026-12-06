@@ -16,6 +16,7 @@
 
 #include "Z80FrameLowering.h"
 
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/SmallSet.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
@@ -26,6 +27,7 @@
 #include "Z80Subtarget.h"
 #include "Z80TargetMachine.h"
 
+#include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
@@ -61,7 +63,7 @@ bool Z80FrameLowering::hasFPImpl(const MachineFunction &MF) const {
   const auto &STI = MF.getSubtarget<Z80Subtarget>();
 
   // SM83 has no IX register — always use SP-relative addressing.
-  if (STI.hasSM83())
+  if (STI.isSM83())
     return false;
 
   // A static frame leaves nothing for a frame pointer to point at; this
@@ -90,7 +92,7 @@ bool Z80FrameLowering::usesStaticFrame(const MachineFunction &MF) const {
   // address is defined in terms of the stack.
   return static_cast<const Z80TargetMachine &>(MF.getTarget())
              .useStaticFrames() &&
-         MF.getSubtarget<Z80Subtarget>().hasStaticFrame() &&
+         MF.getSubtarget<Z80Subtarget>().staticFrame() &&
          MF.getFunction().hasFnAttribute("nonreentrant") &&
          !MF.getFunction().hasOptNone() &&
          !MF.getFrameInfo().hasVarSizedObjects() &&
@@ -156,7 +158,7 @@ void Z80FrameLowering::processFunctionBeforeFrameFinalized(
     // 2. The wide slots move only while the extra byte of each wide access
     //    adds up to no more than the stack pointer adjustment.
     bool KeepWideOnStack = false;
-    if (MF.getSubtarget<Z80Subtarget>().hasSM83()) {
+    if (MF.getSubtarget<Z80Subtarget>().isSM83()) {
       const unsigned PrologueBytes = 4;
       KeepWideOnStack = countWideFrameAccesses(MF) > PrologueBytes;
     }
@@ -217,6 +219,49 @@ void Z80FrameLowering::processFunctionBeforeFrameIndicesReplaced(
       return MI.getOpcode() == Z80::SPILL_PUSH;
     });
   });
+
+  // Record the SPILL_PUSH bytes on the stack at each block entry.
+  if (FuncInfo->HasSpillPush) {
+    unsigned NumBlocks = MF.getNumBlockIDs();
+    DenseMap<const MachineBasicBlock *, int> &Incoming =
+        FuncInfo->SpillPushDepthOnEntry;
+    Incoming.clear();
+    SmallVector<int, 8> Outgoing(NumBlocks, 0);
+    BitVector Processed(NumBlocks);
+    SmallVector<MachineBasicBlock *, 4> Stack;
+    Stack.push_back(&MF.front());
+    do {
+      MachineBasicBlock *Current = Stack.pop_back_val();
+      unsigned N = Current->getNumber();
+      Outgoing[N] = Incoming.lookup(Current);
+      for (const MachineInstr &MI : *Current) {
+        if (MI.getOpcode() == Z80::SPILL_PUSH)
+          Outgoing[N] += 2;
+        else if (MI.getOpcode() == Z80::SPILL_POP)
+          Outgoing[N] -= 2;
+      }
+      Processed.set(N);
+      for (MachineBasicBlock *Succ : Current->successors()) {
+        if (!Processed.test(Succ->getNumber())) {
+          Incoming[Succ] = Outgoing[N];
+          Stack.push_back(Succ);
+        }
+      }
+    } while (!Stack.empty());
+
+#ifndef NDEBUG
+    for (MachineBasicBlock &MBB : MF) {
+      unsigned N = MBB.getNumber();
+      if (!Processed.test(N))
+        continue;
+      assert((!MBB.isReturnBlock() || Outgoing[N] == 0) &&
+             "A return block ends with SPILL_PUSH bytes on the stack");
+      for (MachineBasicBlock *Succ : MBB.successors())
+        assert(Incoming.lookup(Succ) == Outgoing[N] &&
+               "SPILL_PUSH depth on entry differs between predecessors");
+    }
+#endif
+  }
 
   // IX does not move with SPILL_PUSH.
   if (!FuncInfo->HasSpillPush || hasFP(MF))
@@ -286,7 +331,7 @@ MachineBasicBlock::iterator Z80FrameLowering::eliminateCallFramePseudoInstr(
   // must agree with callFrameDestroyScratch below, which is how call
   // lowering and liveness queries predict what this expansion touches.
   const auto &STI = MF.getSubtarget<Z80Subtarget>();
-  if (STI.hasSM83() && Amount <= 127) {
+  if (STI.isSM83() && Amount <= 127) {
     // SM83: ADD SP,e (2 bytes, doesn't clobber HL)
     assert(callFrameDestroyScratch(STI, Amount) == Register());
     BuildMI(MBB, MI, DL, TII.get(Z80::ADD_SP_e)).addImm(Amount);
@@ -314,11 +359,26 @@ Register Z80FrameLowering::callFrameDestroyScratch(const Z80Subtarget &STI,
                                                    int64_t CallerPopBytes) {
   if (CallerPopBytes == 0)
     return Register(); // erased entirely
-  if (STI.hasSM83() && CallerPopBytes <= 127)
+  if (STI.isSM83() && CallerPopBytes <= 127)
     return Register(); // ADD SP,e
   if (CallerPopBytes <= 16)
     return Z80::A; // POP AF per two bytes
   return Z80::HL;  // LD HL,N; ADD HL,SP; LD SP,HL
+}
+
+static StringRef getInterruptKind(const MachineFunction &MF) {
+  return MF.getFunction().getFnAttribute("interrupt").getValueAsString();
+}
+
+void Z80FrameLowering::determineCalleeSaves(MachineFunction &MF,
+                                            BitVector &SavedRegs,
+                                            RegScavenger *RS) const {
+  TargetFrameLowering::determineCalleeSaves(MF, SavedRegs, RS);
+
+  // Frame code changes F.
+  const MachineFrameInfo &MFI = MF.getFrameInfo();
+  if (MFI.hasStackObjects() || MFI.isFrameAddressTaken())
+    SavedRegs.set(Z80::AF);
 }
 
 void Z80FrameLowering::emitPrologue(MachineFunction &MF,
@@ -329,36 +389,48 @@ void Z80FrameLowering::emitPrologue(MachineFunction &MF,
 
   const TargetInstrInfo &TII = *MF.getSubtarget().getInstrInfo();
   uint64_t StackSize = MFI.getStackSize();
+  uint64_t CSSize = MF.getInfo<Z80FunctionInfo>()->getCalleeSavedFrameSize();
+  uint64_t LocalSize = StackSize - CSSize;
+
+  // Nested interrupt handlers re-enable interrupts in function entry.
+  if (getInterruptKind(MF) == "nested")
+    BuildMI(MBB, MBBI, DL, TII.get(Z80::EI))
+        .setMIFlag(MachineInstr::FrameSetup);
+
+  // Skip the callee-saved push instructions.
+  while (MBBI != MBB.end() && MBBI->getFlag(MachineInstr::FrameSetup) &&
+         MBBI->getOpcode() != Z80::ADJCALLSTACKDOWN)
+    ++MBBI;
 
   if (hasFP(MF)) {
     // --- Frame pointer mode (IX = frame pointer) ---
     bool NeedsFP = MF.getInfo<Z80FunctionInfo>()->AccessesFixedObject ||
                    MFI.isFrameAddressTaken() || MFI.hasVarSizedObjects();
 
-    if (!StackSize && !NeedsFP)
+    if (!LocalSize && !NeedsFP)
       return;
 
     // Z80 prologue:
-    // 1. PUSH IX          - Save old frame pointer
+    // 1. PUSH IX            - Save old frame pointer
     // 2. LD IX,0; ADD IX,SP - IX = SP (frame pointer)
-    // 3. Adjust SP for locals (only if StackSize > 0)
+    // 3. Adjust SP for locals (only if LocalSize > 0)
     BuildMI(MBB, MBBI, DL, TII.get(Z80::PUSH_IX));
     BuildMI(MBB, MBBI, DL, TII.get(Z80::LD_IX_nn)).addImm(0);
     BuildMI(MBB, MBBI, DL, TII.get(Z80::ADD_IX_SP));
 
-    if (StackSize > 0) {
-      unsigned PushCount = StackSize / 2;
+    if (LocalSize > 0) {
+      unsigned PushCount = LocalSize / 2;
       if (PushCount <= 4) {
         for (unsigned i = 0; i < PushCount; ++i)
           emitStackAllocPush(MBB, MBBI, DL, TII);
-        if (StackSize % 2)
+        if (LocalSize % 2)
           BuildMI(MBB, MBBI, DL, TII.get(Z80::DEC_SP));
       } else {
         // Large frame: PUSH HL; LD HL,-(size-2); ADD HL,SP; LD SP,HL;
         // restore HL from IX-based save location.
         Z80::emitHLSavePush(MBB, MBBI, DL, TII);
         Z80::buildLD16n(MBB, MBBI, DL, TII, Z80::HL)
-            .addImm(-(int64_t)(StackSize - 2) & 0xFFFF);
+            .addImm(-(int64_t)(LocalSize - 2) & 0xFFFF);
         BuildMI(MBB, MBBI, DL, TII.get(Z80::ADD_HL_SP));
         BuildMI(MBB, MBBI, DL, TII.get(Z80::LD_SP_HL));
         Z80::buildLoadIdx(MBB, MBBI, DL, TII, Z80::LD_r_IXd, Z80::L, -2);
@@ -367,34 +439,20 @@ void Z80FrameLowering::emitPrologue(MachineFunction &MF,
     }
   } else {
     // --- No frame pointer (IX is allocatable) ---
-    // Callee-saved registers are already pushed by spillCalleeSavedRegisters.
-    // We only need to allocate space for locals (StackSize - CSSize).
-    const Z80FunctionInfo *FI = MF.getInfo<Z80FunctionInfo>();
-    uint64_t CSSize = FI->getCalleeSavedFrameSize();
-    // Static frames can leave the tracked stack smaller than the pushed
-    // callee saves; an unsigned wrap here would emit allocation forever.
-    uint64_t LocalSize = StackSize > CSSize ? StackSize - CSSize : 0;
-
     if (LocalSize == 0)
       return;
 
-    // Skip past callee-saved PUSHes (inserted before prologue by PEI).
-    while (MBBI != MBB.end() && MBBI->getFlag(MachineInstr::FrameSetup) &&
-           MBBI->getOpcode() != Z80::ADJCALLSTACKDOWN) {
-      ++MBBI;
-    }
-
     const auto &STI = MF.getSubtarget<Z80Subtarget>();
-    if (STI.hasSM83() && LocalSize <= 128) {
+    if (STI.isSM83() && LocalSize <= 128) {
       // SM83: ADD SP,e (2 bytes, doesn't clobber HL)
       BuildMI(MBB, MBBI, DL, TII.get(Z80::ADD_SP_e))
           .addImm(-(int64_t)LocalSize);
     } else {
       unsigned PushCount = LocalSize / 2;
-      // Check if HL might hold an incoming argument (live-in to entry block).
-      // If so, we must not clobber HL with the large-frame LD HL approach.
-      bool HLLive =
-          MBB.isLiveIn(Z80::HL) || MBB.isLiveIn(Z80::H) || MBB.isLiveIn(Z80::L);
+      // Keep HL intact when HL is live-in or an unsaved callee-saved register.
+      LiveRegUnits Live(*MF.getSubtarget().getRegisterInfo());
+      Live.addLiveIns(MBB);
+      bool HLLive = !Live.available(Z80::HL);
       if (HLLive || PushCount <= 12) {
         // Use PUSH AF (1 byte per 2 bytes, doesn't clobber any registers).
         for (unsigned i = 0; i < PushCount; ++i)
@@ -420,57 +478,42 @@ void Z80FrameLowering::emitEpilogue(MachineFunction &MF,
   if (MBBI != MBB.end())
     DL = MBBI->getDebugLoc();
 
-  const TargetInstrInfo &TII = *MF.getSubtarget().getInstrInfo();
+  const auto &STI = MF.getSubtarget<Z80Subtarget>();
+  const TargetInstrInfo &TII = *STI.getInstrInfo();
   uint64_t StackSize = MFI.getStackSize();
+  uint64_t CSSize = MF.getInfo<Z80FunctionInfo>()->getCalleeSavedFrameSize();
+  uint64_t LocalSize = StackSize - CSSize;
+
+  // Non-nested maskable interrupt handlers re-enable interrupts before RETI.
+  if (MF.getFunction().hasFnAttribute("interrupt") && !STI.isSM83() &&
+      getInterruptKind(MF) != "nested" && getInterruptKind(MF) != "nmi")
+    MBBI = BuildMI(MBB, MBBI, DL, TII.get(Z80::EI))
+               .setMIFlag(MachineInstr::FrameDestroy)
+               ->getIterator();
+
+  // Skip back over the callee-saved pop instructions.
+  while (MBBI != MBB.begin() &&
+         std::prev(MBBI)->getFlag(MachineInstr::FrameDestroy))
+    --MBBI;
 
   if (hasFP(MF)) {
     bool NeedsFP = MF.getInfo<Z80FunctionInfo>()->AccessesFixedObject ||
                    MFI.isFrameAddressTaken() || MFI.hasVarSizedObjects();
 
-    if (!StackSize && !NeedsFP)
+    if (!LocalSize && !NeedsFP)
       return;
 
-    // Z80 epilogue (before RET):
+    // Z80 epilogue:
     // 1. LD SP,IX   - Restore stack pointer from frame pointer
     // 2. POP IX     - Restore old frame pointer
     BuildMI(MBB, MBBI, DL, TII.get(Z80::LD_SP_IX));
     BuildMI(MBB, MBBI, DL, TII.get(Z80::POP_IX));
   } else {
-    // No frame pointer: deallocate locals only.
-    // Callee-saved registers are restored by restoreCalleeSavedRegisters,
-    // which inserts POPs (with FrameDestroy flag) before the return.
-    // We must insert local deallocation BEFORE those callee-save restores,
-    // since the stack layout is: [locals | callee-saves | ret-addr].
-    const Z80FunctionInfo *FI = MF.getInfo<Z80FunctionInfo>();
-    uint64_t CSSize = FI->getCalleeSavedFrameSize();
-    uint64_t LocalSize = StackSize > CSSize ? StackSize - CSSize : 0;
-
     if (LocalSize == 0)
       return;
 
-    // Walk MBBI backwards past callee-save restore POPs (FrameDestroy flag)
-    // so we insert local deallocation before them.
-    while (MBBI != MBB.begin()) {
-      auto Prev = std::prev(MBBI);
-      if (Prev->getFlag(MachineInstr::FrameDestroy))
-        MBBI = Prev;
-      else
-        break;
-    }
-
-    MF.getSubtarget<Z80Subtarget>().getInstrInfo()->releaseStack(MBB, MBBI, DL,
-                                                                 LocalSize);
+    STI.getInstrInfo()->releaseStack(MBB, MBBI, DL, LocalSize);
   }
-}
-
-void Z80FrameLowering::determineCalleeSaves(MachineFunction &MF,
-                                            BitVector &SavedRegs,
-                                            RegScavenger *RS) const {
-  TargetFrameLowering::determineCalleeSaves(MF, SavedRegs, RS);
-  // Note: when hasFP(MF), IX is reserved and manually saved/restored in
-  // emitPrologue/emitEpilogue — do NOT add it to SavedRegs here, as that
-  // would cause PEI to insert a redundant PUSH/POP via
-  // spillCalleeSavedRegisters.
 }
 
 bool Z80FrameLowering::spillCalleeSavedRegisters(

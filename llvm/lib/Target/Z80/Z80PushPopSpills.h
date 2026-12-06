@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Replaces 16-bit spill slots used in stack order within one basic block with
-// SPILL_PUSH and SPILL_POP.
+// Replaces 16-bit spill slots used in stack order with SPILL_PUSH and
+// SPILL_POP.
 //
 //===----------------------------------------------------------------------===//
 

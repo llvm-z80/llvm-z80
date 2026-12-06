@@ -19,6 +19,7 @@
 #include "Z80MCInstLower.h"
 #include "Z80MachineFunctionInfo.h"
 #include "Z80RegisterInfo.h"
+#include "Z80SDCCDebug.h"
 #include "Z80Subtarget.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
@@ -26,10 +27,13 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/BinaryFormat/Z80Flags.h"
 #include "llvm/CodeGen/AsmPrinter.h"
+#include "llvm/CodeGen/AsmPrinterHandler.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineJumpTableInfo.h"
 #include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
@@ -46,6 +50,58 @@ using namespace llvm;
 #define DEBUG_TYPE "asm-printer"
 
 namespace {
+
+// Emit z80asm C_LINE directives. beginInstruction runs before AsmPrinter
+// queues the verbose-asm comments. So these comments stay on the instruction.
+class Z80CLineHandler : public AsmPrinterHandler {
+  AsmPrinter &AP;
+  unsigned LastLine = 0;
+  StringRef LastFile;
+  const DIScope *LastScope = nullptr;
+
+public:
+  explicit Z80CLineHandler(AsmPrinter &AP) : AP(AP) {}
+
+  void beginInstruction(const MachineInstr *MI) override {
+    if (MI->isMetaInstruction())
+      return;
+    const DILocation *Loc = MI->getDebugLoc();
+    if (!Loc)
+      return;
+    unsigned Line = Loc->getLine();
+    if (!Line)
+      return;
+    StringRef File = Loc->getFilename();
+    const DIScope *Scope = Loc->getScope();
+    if (Line == LastLine && File == LastFile && Scope == LastScope)
+      return;
+
+    // A C_LINE string is raw text with no escapes.
+    if (File.find_first_of("\"\r\n") != StringRef::npos) {
+      AP.OutContext.reportWarning(
+          SMLoc(), "C_LINE skipped: filename contains quotes or line breaks");
+      return;
+    }
+
+    std::string Scope2 = File.str();
+    if (const auto *LS = dyn_cast<DILocalScope>(Scope))
+      if (const DISubprogram *SP = LS->getSubprogram()) {
+        StringRef Func = SP->getName();
+        if (!Func.empty() && Func.find_first_of("\"\r\n") == StringRef::npos)
+          Scope2 += "::" + Func.str();
+      }
+
+    AP.OutStreamer->emitRawText("\tC_LINE " + Twine(Line) + ", \"" + Scope2 +
+                                "\"");
+    LastLine = Line;
+    LastFile = File;
+    LastScope = Scope;
+  }
+
+  void endModule() override {}
+  void beginFunction(const MachineFunction *) override {}
+  void endFunction(const MachineFunction *) override {}
+};
 
 class Z80AsmPrinter : public AsmPrinter {
   Z80MCInstLower InstLowering;
@@ -77,6 +133,8 @@ public:
 
   void emitStartOfAsmFile(Module &M) override;
 
+  bool doInitialization(Module &M) override;
+
   void emitGlobalVariable(const GlobalVariable *GV) override;
 
   void emitJumpTableInfo() override;
@@ -91,7 +149,15 @@ public:
 const MCExpr *Z80AsmPrinter::lowerConstant(const Constant *CV,
                                            const Constant *BaseCV,
                                            uint64_t Offset) {
-  return AsmPrinter::lowerConstant(CV);
+  // An address cast to i8 is its low byte. Emit it as (address)&0xff.
+  if (const auto *CE = dyn_cast<ConstantExpr>(CV))
+    if ((CE->getOpcode() == Instruction::Trunc ||
+         CE->getOpcode() == Instruction::PtrToInt) &&
+        CE->getType()->isIntegerTy(8))
+      return Z80MCExpr::create(Z80MCExpr::VK_ADDR16_LO,
+                               lowerConstant(CE->getOperand(0), BaseCV, Offset),
+                               OutContext);
+  return AsmPrinter::lowerConstant(CV, BaseCV, Offset);
 }
 
 void Z80AsmPrinter::EmitToStreamer(MCStreamer &S, MCInst &Inst) {
@@ -157,6 +223,8 @@ bool Z80AsmPrinter::PrintAsmMemoryOperand(const MachineInstr *MI, unsigned OpNo,
 }
 
 void Z80AsmPrinter::emitStartOfAsmFile(Module &M) {
+  if (MAI.isZ88DK() && OutStreamer->hasRawTextSupport())
+    addAsmPrinterHandler(std::make_unique<Z80CLineHandler>(*this));
   if (!MAI.isSDCC() && !MAI.isZ88DK())
     return;
   StringRef Format = MAI.isSDCC() ? "sdasz80" : "z88dk";
@@ -170,6 +238,21 @@ void Z80AsmPrinter::emitStartOfAsmFile(Module &M) {
       OutContext.reportWarning(SMLoc(), "alignment of '" + F.getName() +
                                             "' is ignored in the " + Format +
                                             " format");
+}
+
+bool Z80AsmPrinter::doInitialization(Module &M) {
+  AsmPrinter::doInitialization(M);
+
+  // The ELF format gets its debug information from DwarfDebug, and the
+  // sdasz80 format gets the debug symbols of SDCC. A module without compile
+  // units has no debug information. An object file takes no raw text, so
+  // only a listing gets the symbols. The base call has already run
+  // beginModule on its handlers, so Z80SDCCDebug gets no beginModule.
+  if (MAI.isSDCC() && OutStreamer->hasRawTextSupport() &&
+      !M.debug_compile_units().empty())
+    Handlers.push_back(std::make_unique<Z80SDCCDebug>(*this, M));
+
+  return false;
 }
 
 void Z80AsmPrinter::emitGlobalVariable(const GlobalVariable *GV) {

@@ -13,6 +13,7 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80MACHINEFUNCTIONINFO_H
 #define LLVM_LIB_TARGET_Z80_Z80MACHINEFUNCTIONINFO_H
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/CodeGen/MachineFunction.h"
 
 namespace llvm {
@@ -37,6 +38,9 @@ struct Z80FunctionInfo : public MachineFunctionInfo {
 
   /// Whether PEI found a SPILL_PUSH before replacing frame indices.
   bool HasSpillPush = false;
+
+  /// SPILL_PUSH bytes on the stack at each block entry. Set by PEI.
+  DenseMap<const MachineBasicBlock *, int> SpillPushDepthOnEntry;
 
   /// Whether an instruction accesses a fixed stack object. Set by
   /// processFunctionBeforeFrameFinalized.

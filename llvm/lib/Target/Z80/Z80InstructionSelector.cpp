@@ -119,18 +119,9 @@ private:
       Register RhsW3, MachineRegisterInfo &MRI, const DebugLoc &DL,
       CmpInst::Predicate &NormalizedPred, Register *Bool = nullptr);
 
-  /// Count foldable G_LOAD→G_ADD/SUB/PTR_ADD patterns in a BB.
-  /// Used to decide if register pressure is high enough to justify folding.
-  unsigned countFoldablePatternsInBB(MachineBasicBlock &MBB,
-                                     MachineRegisterInfo &MRI);
-
   const Z80InstrInfo &TII;
   const Z80RegisterInfo &TRI;
   const Z80RegisterBankInfo &RBI;
-
-  // Per-BB fold count cache for register pressure heuristic.
-  MachineBasicBlock *CachedFoldBB = nullptr;
-  unsigned CachedFoldCount = 0;
 };
 
 } // namespace
@@ -201,99 +192,11 @@ static std::optional<uint16_t> getConstantAddr(Register AddrReg,
                                0xFFFF);
 }
 
-/// Recognize an address the linker settles: a global, or a global displaced by
-/// a constant. The direct forms take such an address as an immediate, so
-/// nothing has to reach a pointer register first.
-static bool getGlobalAddr(Register AddrReg, MachineRegisterInfo &MRI,
-                          const GlobalValue *&GV, int64_t &Offset) {
-  Offset = 0;
-  MachineInstr *Def = MRI.getVRegDef(AddrReg);
-  while (Def) {
-    switch (Def->getOpcode()) {
-    case TargetOpcode::G_INTTOPTR:
-    case TargetOpcode::G_PTRTOINT:
-    case TargetOpcode::COPY:
-      if (!Def->getOperand(1).isReg() ||
-          !Def->getOperand(1).getReg().isVirtual())
-        return false;
-      Def = MRI.getVRegDef(Def->getOperand(1).getReg());
-      continue;
-    case TargetOpcode::G_PTR_ADD: {
-      std::optional<int64_t> Disp =
-          getIConstantVRegSExtVal(Def->getOperand(2).getReg(), MRI);
-      if (!Disp)
-        return false;
-      Offset += *Disp;
-      Def = MRI.getVRegDef(Def->getOperand(1).getReg());
-      continue;
-    }
-    case TargetOpcode::G_GLOBAL_VALUE:
-      GV = Def->getOperand(1).getGlobal();
-      Offset += Def->getOperand(1).getOffset();
-      // Pointer arithmetic wraps at the width of a pointer; a chain that sums
-      // past it would leave an out-of-range addend in the relocation.
-      Offset = static_cast<int16_t>(Offset);
-      return true;
-    default:
-      return false;
-    }
-  }
-  return false;
-}
 
 Z80InstructionSelector::Z80InstructionSelector(const Z80TargetMachine &TM,
                                                Z80Subtarget &STI,
                                                Z80RegisterBankInfo &RBI)
     : TII(*STI.getInstrInfo()), TRI(*STI.getRegisterInfo()), RBI(RBI) {}
-
-/// Count how many 16-bit G_ADD/G_SUB/G_PTR_ADD in the BB have a single-use
-/// G_LOAD from a frame index as an operand.  When this count exceeds the
-/// GR16_BCDE physical register count (2), spills become likely and folding
-/// into ADD_HL_FI/SUB_HL_FI is beneficial.
-unsigned
-Z80InstructionSelector::countFoldablePatternsInBB(MachineBasicBlock &MBB,
-                                                  MachineRegisterInfo &MRI) {
-  unsigned Count = 0;
-  for (MachineInstr &MI : MBB) {
-    unsigned Opc = MI.getOpcode();
-    if (Opc != TargetOpcode::G_ADD && Opc != TargetOpcode::G_SUB &&
-        Opc != TargetOpcode::G_PTR_ADD)
-      continue;
-    if (MRI.getType(MI.getOperand(0).getReg()).getSizeInBits() > 16)
-      continue;
-    // Check operands 1 and 2 (for G_ADD, either could be the load due to
-    // commutativity; for G_SUB/G_PTR_ADD only operand 2).
-    unsigned StartOp = (Opc == TargetOpcode::G_ADD) ? 1 : 2;
-    unsigned EndOp = 2;
-    for (unsigned i = StartOp; i <= EndOp; ++i) {
-      Register Reg = MI.getOperand(i).getReg();
-      if (!Reg.isVirtual() || !MRI.hasOneNonDBGUse(Reg))
-        continue;
-      MachineInstr *Def = MRI.getVRegDef(Reg);
-      if (!Def || Def->getOpcode() != TargetOpcode::G_LOAD ||
-          Def->getParent() != &MBB)
-        continue;
-      Register AddrReg = Def->getOperand(1).getReg();
-      MachineInstr *AddrDef = MRI.getVRegDef(AddrReg);
-      if (!AddrDef)
-        continue;
-      if (AddrDef->getOpcode() == TargetOpcode::G_FRAME_INDEX) {
-        ++Count;
-        break;
-      }
-      if (AddrDef->getOpcode() == TargetOpcode::G_PTR_ADD) {
-        MachineInstr *Base = MRI.getVRegDef(AddrDef->getOperand(1).getReg());
-        MachineInstr *Off = MRI.getVRegDef(AddrDef->getOperand(2).getReg());
-        if (Base && Base->getOpcode() == TargetOpcode::G_FRAME_INDEX && Off &&
-            Off->getOpcode() == TargetOpcode::G_CONSTANT) {
-          ++Count;
-          break;
-        }
-      }
-    }
-  }
-  return Count;
-}
 
 // Emit a runtime library call for 16-bit binary ops.
 // Z80:  HL=Src1, DE=Src2, result in DE  (__sdcccall(1))
@@ -325,7 +228,7 @@ bool Z80InstructionSelector::selectRuntimeLibCall16(MachineInstr &MI,
                                   false));
   GlobalValue *GV = cast<GlobalValue>(Func.getCallee());
 
-  if (STI.hasSM83()) {
+  if (STI.isSM83()) {
     // SM83: 1st arg→DE, 2nd arg→BC, return→BC
     BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), Z80::DE)
         .addReg(Src1Reg);
@@ -334,7 +237,9 @@ bool Z80InstructionSelector::selectRuntimeLibCall16(MachineInstr &MI,
     BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::CALL_nn))
         .addGlobalAddress(GV)
         .addUse(Z80::DE, RegState::Implicit)
-        .addUse(Z80::BC, RegState::Implicit);
+        .addUse(Z80::BC, RegState::Implicit)
+        .addRegMask(TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+        .addDef(Z80::BC, RegState::Implicit);
     BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), DstReg)
         .addReg(Z80::BC);
   } else {
@@ -346,7 +251,9 @@ bool Z80InstructionSelector::selectRuntimeLibCall16(MachineInstr &MI,
     BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::CALL_nn))
         .addGlobalAddress(GV)
         .addUse(Z80::HL, RegState::Implicit)
-        .addUse(Z80::DE, RegState::Implicit);
+        .addUse(Z80::DE, RegState::Implicit)
+        .addRegMask(TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+        .addDef(Z80::DE, RegState::Implicit);
     BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), DstReg)
         .addReg(Z80::DE);
   }
@@ -437,7 +344,7 @@ bool Z80InstructionSelector::selectUDivMod8(MachineInstr &MI, bool IsDiv) {
 
   const DebugLoc &DL = MI.getDebugLoc();
 
-  if (MF.getSubtarget<Z80Subtarget>().hasSM83() ||
+  if (MF.getSubtarget<Z80Subtarget>().isSM83() ||
       MF.getFunction().hasMinSize()) {
     // Call the dedicated 8-bit runtime function instead.  There is no RTLIB
     // slot for it, so the call is built by hand, but it follows
@@ -459,13 +366,15 @@ bool Z80InstructionSelector::selectUDivMod8(MachineInstr &MI, bool IsDiv) {
 
     BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::A).addReg(Src1Reg);
     Register DivisorReg =
-        MF.getSubtarget<Z80Subtarget>().hasSM83() ? Z80::E : Z80::L;
+        MF.getSubtarget<Z80Subtarget>().isSM83() ? Z80::E : Z80::L;
     BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DivisorReg)
         .addReg(Src2Reg);
     BuildMI(MBB, MI, DL, TII.get(Z80::CALL_nn))
         .addGlobalAddress(GV)
         .addUse(Z80::A, RegState::Implicit)
-        .addUse(DivisorReg, RegState::Implicit);
+        .addUse(DivisorReg, RegState::Implicit)
+        .addRegMask(TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+        .addDef(Z80::A, RegState::Implicit);
     BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg).addReg(Z80::A);
 
     MI.eraseFromParent();
@@ -520,7 +429,7 @@ bool Z80InstructionSelector::selectSDivMod8(MachineInstr &MI, bool IsDiv) {
     GlobalValue *GV = cast<GlobalValue>(Func.getCallee());
     const auto &STI = MF.getSubtarget<Z80Subtarget>();
 
-    if (STI.hasSM83()) {
+    if (STI.isSM83()) {
       // SM83: 1st→DE, 2nd→BC, return→BC
       BuildMI(MBB, MI, DL, TII.get(Z80::SEXT_GR8_GR16), Z80::DE)
           .addReg(Src1Reg);
@@ -529,7 +438,10 @@ bool Z80InstructionSelector::selectSDivMod8(MachineInstr &MI, bool IsDiv) {
       BuildMI(MBB, MI, DL, TII.get(Z80::CALL_nn))
           .addGlobalAddress(GV)
           .addUse(Z80::DE, RegState::Implicit)
-          .addUse(Z80::BC, RegState::Implicit);
+          .addUse(Z80::BC, RegState::Implicit)
+          .addRegMask(
+              TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+          .addDef(Z80::BC, RegState::Implicit);
       BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg).addReg(Z80::C);
     } else {
       // Z80: 1st→HL, 2nd→DE, return→DE
@@ -540,7 +452,10 @@ bool Z80InstructionSelector::selectSDivMod8(MachineInstr &MI, bool IsDiv) {
       BuildMI(MBB, MI, DL, TII.get(Z80::CALL_nn))
           .addGlobalAddress(GV)
           .addUse(Z80::HL, RegState::Implicit)
-          .addUse(Z80::DE, RegState::Implicit);
+          .addUse(Z80::DE, RegState::Implicit)
+          .addRegMask(
+              TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+          .addDef(Z80::DE, RegState::Implicit);
       BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg).addReg(Z80::E);
     }
 
@@ -979,7 +894,7 @@ Register Z80InstructionSelector::emitLshrByte(MachineBasicBlock &MBB,
                                               MachineRegisterInfo &MRI) {
   if (Amt >= 8)
     return emitZeroByte(MBB, I, DL, MRI);
-  bool IsSM83 = MBB.getParent()->getSubtarget<Z80Subtarget>().hasSM83();
+  bool IsSM83 = MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83();
   if (Amt == 4 && IsSM83)
     return emitAccImm(MBB, I, DL, Z80::AND_Ac_n,
                       emitAccUnary(MBB, I, DL, Z80::SWAP_Ac, Src, MRI), 0x0F,
@@ -1060,14 +975,6 @@ bool Z80InstructionSelector::emitFusedCompareAndBranch(
     break;
   case CmpInst::ICMP_ULE:
     Pred = CmpInst::ICMP_UGE;
-    std::swap(LHS, RHS);
-    break;
-  case CmpInst::ICMP_SGT:
-    Pred = CmpInst::ICMP_SLT;
-    std::swap(LHS, RHS);
-    break;
-  case CmpInst::ICMP_SLE:
-    Pred = CmpInst::ICMP_SGE;
     std::swap(LHS, RHS);
     break;
   default:
@@ -1271,35 +1178,11 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
   unsigned Opcode = MI.getOpcode();
 
-  // Cache per-BB foldable pattern count for register pressure heuristic.
-  // Only fold RELOAD+ADD into IX-indexed ALU when pressure is high enough
-  // (>2 foldable patterns) to justify the +2B/fold cost via spill avoidance.
-  if (&MBB != CachedFoldBB) {
-    CachedFoldBB = &MBB;
-    CachedFoldCount = countFoldablePatternsInBB(MBB, MRI);
-  }
-
-  // Helper: extract 8-bit constant from G_CONSTANT or G_UNMERGE_VALUES of
-  // G_CONSTANT. Used by AND/OR/XOR immediate folding.
+  // Return the value of a G_CONSTANT.
   auto getConst8 = [&](Register Reg) -> std::optional<int64_t> {
     MachineInstr *Def = MRI.getVRegDef(Reg);
-    if (!Def)
-      return std::nullopt;
-    if (Def->getOpcode() == TargetOpcode::G_CONSTANT)
+    if (Def && Def->getOpcode() == TargetOpcode::G_CONSTANT)
       return Def->getOperand(1).getCImm()->getSExtValue();
-    if (Def->getOpcode() == TargetOpcode::G_UNMERGE_VALUES) {
-      unsigned NumDefs = Def->getNumOperands() - 1;
-      Register SrcReg = Def->getOperand(NumDefs).getReg();
-      MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
-      if (!SrcDef || SrcDef->getOpcode() != TargetOpcode::G_CONSTANT)
-        return std::nullopt;
-      uint64_t FullVal = SrcDef->getOperand(1).getCImm()->getZExtValue();
-      unsigned EltBits = MRI.getType(Reg).getSizeInBits();
-      for (unsigned I = 0; I < NumDefs; ++I) {
-        if (Def->getOperand(I).getReg() == Reg)
-          return (FullVal >> (I * EltBits)) & ((1ULL << EltBits) - 1);
-      }
-    }
     return std::nullopt;
   };
 
@@ -1330,7 +1213,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           // copyPhysReg handles IX/IY to BC/DE via PUSH/POP.
           RC = &Z80::GR16RegClass;
         } else {
-          // F, FLAGS, shadow registers — use LLT type.
+          // F, shadow registers — use LLT type.
           LLT Ty = MRI.getType(DstReg);
           RC = (Ty.isValid() && Ty.getSizeInBits() <= 8) ? &Z80::GR8RegClass
                                                          : &Z80::GR16RegClass;
@@ -1414,138 +1297,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
                                      *MF.getSubtarget().getRegBankInfo());
     return true;
   }
-
-  // Dead code elimination for folded generic instructions.
-  // When IX-indexed load patterns are folded, the address computation
-  // (G_PTR_ADD, G_CONSTANT) becomes dead. Clean it up here.
-  // For multi-def instructions (e.g. G_UNMERGE_VALUES), ALL defs must be
-  // dead before we can safely delete the instruction.
-  if (MI.getNumDefs() > 0) {
-    bool AllDefsDead = true;
-    for (unsigned I = 0, E = MI.getNumDefs(); I < E; ++I) {
-      Register DefReg = MI.getOperand(I).getReg();
-      if (!DefReg.isVirtual() || !MRI.use_nodbg_empty(DefReg)) {
-        AllDefsDead = false;
-        break;
-      }
-    }
-    if (AllDefsDead && !MI.mayLoadOrStore() && !MI.hasUnmodeledSideEffects()) {
-      MI.eraseFromParent();
-      return true;
-    }
-  }
-
-  // Helper: check if a register is defined by a single-use G_LOAD from a
-  // frame index (G_FRAME_INDEX or G_PTR_ADD(G_FRAME_INDEX, G_CONSTANT)).
-  // Returns {FI, Offset, LoadMI} or {-1, 0, nullptr} if not foldable.
-  struct FILoadInfo {
-    int FI;
-    int64_t Offset;
-    MachineInstr *LoadMI;
-  };
-  auto getFILoad = [&](Register Reg) -> FILoadInfo {
-    if (!Reg.isVirtual() || !MRI.hasOneNonDBGUse(Reg))
-      return {-1, 0, nullptr};
-    MachineInstr *LoadMI = MRI.getVRegDef(Reg);
-    if (!LoadMI || LoadMI->getOpcode() != TargetOpcode::G_LOAD)
-      return {-1, 0, nullptr};
-    if (LoadMI->getParent() != &MBB)
-      return {-1, 0, nullptr};
-    // Check address operand: G_FRAME_INDEX or G_PTR_ADD(G_FRAME_INDEX, const)
-    Register AddrReg = LoadMI->getOperand(1).getReg();
-    MachineInstr *AddrDef = MRI.getVRegDef(AddrReg);
-    if (!AddrDef)
-      return {-1, 0, nullptr};
-    if (AddrDef->getOpcode() == TargetOpcode::G_FRAME_INDEX)
-      return {AddrDef->getOperand(1).getIndex(), 0, LoadMI};
-    if (AddrDef->getOpcode() == TargetOpcode::G_PTR_ADD) {
-      MachineInstr *BaseDef = MRI.getVRegDef(AddrDef->getOperand(1).getReg());
-      MachineInstr *OffDef = MRI.getVRegDef(AddrDef->getOperand(2).getReg());
-      if (BaseDef && BaseDef->getOpcode() == TargetOpcode::G_FRAME_INDEX &&
-          OffDef && OffDef->getOpcode() == TargetOpcode::G_CONSTANT)
-        return {BaseDef->getOperand(1).getIndex(),
-                OffDef->getOperand(1).getCImm()->getSExtValue(), LoadMI};
-    }
-    return {-1, 0, nullptr};
-  };
-
-  // Helper: move LIFETIME_END for a given FI from between LoadMI and MI
-  // to after InsertPt. This prevents StackColoring from merging the slot
-  // before the folded read occurs.
-  auto moveLifetimeEnd = [&](MachineInstr *LoadMI, MachineInstr &UseMI,
-                             MachineBasicBlock::iterator InsertPt, int FI) {
-    for (auto SIt = std::next(MachineBasicBlock::iterator(LoadMI));
-         SIt != MachineBasicBlock::iterator(UseMI);) {
-      MachineInstr &Cur = *SIt++;
-      if (Cur.getOpcode() != TargetOpcode::LIFETIME_END)
-        continue;
-      for (const MachineOperand &MO : Cur.operands()) {
-        if (MO.isFI() && MO.getIndex() == FI) {
-          MBB.splice(InsertPt, &MBB, &Cur);
-          break;
-        }
-      }
-    }
-  };
-
-  // Helper: try to fold a FI load into ADD_HL_FI or SUB_HL_FI.
-  // HLSrcReg is copied into HL (the accumulator side of the 16-bit op).
-  // FoldReg is the candidate whose defining G_LOAD from a frame index
-  // will be folded into the pseudo.  Returns true if the fold was emitted.
-  auto tryFIFold = [&](Register HLSrcReg, Register FoldReg, Register DstReg,
-                       unsigned FoldOpc) -> bool {
-    FILoadInfo FIInfo = getFILoad(FoldReg);
-    if (FIInfo.FI < 0)
-      return false;
-    if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI) ||
-        !RBI.constrainGenericRegister(HLSrcReg, Z80::GR16RegClass, MRI))
-      return false;
-    BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), Z80::HL)
-        .addReg(HLSrcReg);
-    auto MIB = BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(FoldOpc));
-    MIB.addFrameIndex(FIInfo.FI).addImm(FIInfo.Offset);
-    // The pseudo performs the load the fold is about to erase.
-    MIB.cloneMemRefs(*FIInfo.LoadMI);
-    BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), DstReg)
-        .addReg(Z80::HL);
-    moveLifetimeEnd(FIInfo.LoadMI, MI,
-                    std::next(MachineBasicBlock::iterator(*MIB.getInstr())),
-                    FIInfo.FI);
-    FIInfo.LoadMI->eraseFromParent();
-    MI.eraseFromParent();
-    return true;
-  };
-
-  // Helper: fold a single-use frame slot load into an 8-bit ALU operation.
-  // ASrcReg is the operand that goes to A; FoldReg is the one whose load
-  // becomes the memory operand. Only where the function keeps a frame
-  // pointer, since IX+d is the form this is worth doing for; without one
-  // the expansion has to unfold it again and nothing is gained.
-  auto tryAluFIFold = [&](Register ASrcReg, Register FoldReg, Register DstReg,
-                          unsigned AluOp) -> bool {
-    const MachineFunction &FoldMF = *MBB.getParent();
-    if (!FoldMF.getSubtarget().getFrameLowering()->hasFP(FoldMF))
-      return false;
-    FILoadInfo FIInfo = getFILoad(FoldReg);
-    if (FIInfo.FI < 0)
-      return false;
-    if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI) ||
-        !RBI.constrainGenericRegister(ASrcReg, Z80::GR8RegClass, MRI))
-      return false;
-    auto MIB = buildAccOp(MBB, MI, MI.getDebugLoc(), Z80::ALU_Ac_FI, DstReg,
-                          ASrcReg, MRI)
-                   .addImm(AluOp)
-                   .addFrameIndex(FIInfo.FI)
-                   .addImm(FIInfo.Offset);
-    // The pseudo performs the load the fold is about to erase.
-    MIB.cloneMemRefs(*FIInfo.LoadMI);
-    moveLifetimeEnd(FIInfo.LoadMI, MI,
-                    std::next(MachineBasicBlock::iterator(*MIB.getInstr())),
-                    FIInfo.FI);
-    FIInfo.LoadMI->eraseFromParent();
-    MI.eraseFromParent();
-    return true;
-  };
 
   // Handle generic opcodes
   switch (Opcode) {
@@ -1647,22 +1398,10 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     return true;
   }
 
-  case TargetOpcode::G_GLOBAL_VALUE: {
-    // Load address of global variable, displaced by the constant the
-    // combiner folded into it.
-    Register DstReg = MI.getOperand(0).getReg();
-    const MachineOperand &GVOp = MI.getOperand(1);
-
-    // Constrain destination to 16-bit register class
-    if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI))
-      return false;
-
-    // Use LD_r16_nn pseudo with the global's address
-    BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::LD_rr_nn), DstReg)
-        .addGlobalAddress(GVOp.getGlobal(), GVOp.getOffset());
-    MI.eraseFromParent();
+  case TargetOpcode::G_GLOBAL_VALUE:
+    MI.setDesc(TII.get(Z80::LD_rr_nn));
+    constrainSelectedInstRegOperands(MI, TII, TRI, RBI);
     return true;
-  }
 
   case TargetOpcode::G_BLOCK_ADDR: {
     // Load address of a basic block (for computed goto)
@@ -1703,7 +1442,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     // high page 0xFF00-0xFFFF in two bytes and anywhere else in three, against
     // four for loading a pair and going indirect.
     if (DstTy.getSizeInBits() == 8 && MI.hasOneMemOperand() &&
-        MBB.getParent()->getSubtarget<Z80Subtarget>().hasSM83()) {
+        MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
       if (std::optional<uint16_t> Addr = getConstantAddr(AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI))
           return false;
@@ -1721,14 +1460,13 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     // against putting the address in a pointer register and reading the two
     // bytes through it. SM83 has no such instruction.
     if (DstTy.getSizeInBits() == 16 && MI.hasOneMemOperand() &&
-        !MBB.getParent()->getSubtarget<Z80Subtarget>().hasSM83()) {
-      const GlobalValue *GV = nullptr;
-      int64_t Offset = 0;
-      if (getGlobalAddr(AddrReg, MRI, GV, Offset)) {
+        !MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
+      if (MachineInstr *GVDef =
+              getOpcodeDef(TargetOpcode::G_GLOBAL_VALUE, AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI))
           return false;
         BuildMI(MBB, MI, DL, TII.get(Z80::LOAD16_ABS), DstReg)
-            .addGlobalAddress(GV, Offset)
+            .add(GVDef->getOperand(1))
             .cloneMemRefs(MI);
         MI.eraseFromParent();
         return true;
@@ -1822,23 +1560,15 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     }
 
     if (DstTy.getSizeInBits() <= 16) {
-      // 16-bit load: load low byte, then high byte
-      // addr -> HL, load (HL) to E, inc HL, load (HL) to D
-      // Result in DE, then copy to DstReg
       if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI) ||
           !RBI.constrainGenericRegister(AddrReg, Z80::GR16RegClass, MRI))
         return false;
 
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::HL)
-          .addReg(AddrReg);
-      // Load low byte
-      Z80::buildLoadHL(MBB, MI, DL, TII, Z80::E);
-      // Increment address
-      Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
-      // Load high byte
-      Z80::buildLoadHL(MBB, MI, DL, TII, Z80::D);
-      // Copy result to destination
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg).addReg(Z80::DE);
+      Register Ptr = MRI.createVirtualRegister(&Z80::HLcRegClass);
+      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Ptr).addReg(AddrReg);
+      BuildMI(MBB, MI, DL, TII.get(Z80::LOAD16_IND), DstReg)
+          .addReg(Ptr)
+          .cloneMemRefs(MI);
       MI.eraseFromParent();
       return true;
     }
@@ -1854,7 +1584,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     // See the matching fold in G_LOAD.
     if (SrcTy.getSizeInBits() == 8 && MI.hasOneMemOperand() &&
-        MBB.getParent()->getSubtarget<Z80Subtarget>().hasSM83()) {
+        MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
       if (std::optional<uint16_t> Addr = getConstantAddr(AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(SrcReg, Z80::GR8RegClass, MRI))
           return false;
@@ -1870,14 +1600,13 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     // See the matching fold in G_LOAD.
     if (SrcTy.getSizeInBits() == 16 && MI.hasOneMemOperand() &&
-        !MBB.getParent()->getSubtarget<Z80Subtarget>().hasSM83()) {
-      const GlobalValue *GV = nullptr;
-      int64_t Offset = 0;
-      if (getGlobalAddr(AddrReg, MRI, GV, Offset)) {
+        !MBB.getParent()->getSubtarget<Z80Subtarget>().isSM83()) {
+      if (MachineInstr *GVDef =
+              getOpcodeDef(TargetOpcode::G_GLOBAL_VALUE, AddrReg, MRI)) {
         if (!RBI.constrainGenericRegister(SrcReg, Z80::GR16RegClass, MRI))
           return false;
         BuildMI(MBB, MI, DL, TII.get(Z80::STORE16_ABS))
-            .addGlobalAddress(GV, Offset)
+            .add(GVDef->getOperand(1))
             .addReg(SrcReg)
             .cloneMemRefs(MI);
         MI.eraseFromParent();
@@ -1944,7 +1673,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           // access and gets nothing back from the pair.
           const MachineFunction &StoreMF = *MBB.getParent();
           bool KeepSharedPair =
-              !StoreMF.getSubtarget<Z80Subtarget>().hasSM83() &&
+              !StoreMF.getSubtarget<Z80Subtarget>().isSM83() &&
               StoreMF.getFunction().hasOptSize();
           MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
           if (SrcDef && SrcDef->getOpcode() == TargetOpcode::G_CONSTANT &&
@@ -1985,36 +1714,18 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     }
 
     if (SrcTy.getSizeInBits() <= 16) {
-      // 16-bit store: store low byte, then high byte
-      // Copy value to DE, addr to HL, store E to (HL), inc HL, store D to (HL)
       if (!RBI.constrainGenericRegister(SrcReg, Z80::GR16RegClass, MRI) ||
           !RBI.constrainGenericRegister(AddrReg, Z80::GR16RegClass, MRI))
         return false;
 
-      // Copy value to DE (for E=low, D=high).
-      // For undef sources, skip the COPY and mark the implicit sub-register
-      // uses as undef directly — processImplicitDefs only propagates undef
-      // to the first user instruction, missing subsequent sub-register uses.
-      MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
-      bool IsUndef =
-          SrcDef && SrcDef->getOpcode() == TargetOpcode::G_IMPLICIT_DEF;
-
-      if (!IsUndef)
-        BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::DE)
-            .addReg(SrcReg);
-      // Copy address to HL
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::HL)
-          .addReg(AddrReg);
-      // Store low byte directly from E (no A intermediary)
-      auto &StoreLo = *Z80::buildStoreHL(MBB, MI, DL, TII, Z80::E);
-      // Increment address
-      Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
-      // Store high byte directly from D
-      auto &StoreHi = *Z80::buildStoreHL(MBB, MI, DL, TII, Z80::D);
-      if (IsUndef) {
-        StoreLo.findRegisterUseOperand(Z80::E, /*TRI=*/nullptr)->setIsUndef();
-        StoreHi.findRegisterUseOperand(Z80::D, /*TRI=*/nullptr)->setIsUndef();
-      }
+      Register Val = MRI.createVirtualRegister(&Z80::GR16_BCDERegClass);
+      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Val).addReg(SrcReg);
+      Register Ptr = MRI.createVirtualRegister(&Z80::HLcRegClass);
+      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Ptr).addReg(AddrReg);
+      BuildMI(MBB, MI, DL, TII.get(Z80::STORE16_IND))
+          .addReg(Val)
+          .addReg(Ptr)
+          .cloneMemRefs(MI);
       MI.eraseFromParent();
       return true;
     }
@@ -2053,12 +1764,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       }
     }
 
-    // Try fold: if OffReg is a single-use G_LOAD from frame index,
-    // fold into ADD_HL_FI to avoid a GR16_BCDE register allocation.
-    if (STI.hasZ80() && CachedFoldCount > 2 &&
-        tryFIFold(BaseReg, OffReg, DstReg, Z80::ADD_HL_FI))
-      return true;
-
     if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI) ||
         !RBI.constrainGenericRegister(BaseReg, Z80::GR16RegClass, MRI) ||
         !RBI.constrainGenericRegister(OffReg, Z80::GR16_BCDERegClass, MRI))
@@ -2080,23 +1785,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     const LLT DstTy = MRI.getType(DstReg);
 
     if (DstTy.getSizeInBits() <= 8) {
-      // Check for constant operand (G_ADD is commutative)
-      auto getConst8 = [&](Register Reg) -> std::optional<int64_t> {
-        MachineInstr *Def = MRI.getVRegDef(Reg);
-        if (Def && Def->getOpcode() == TargetOpcode::G_CONSTANT)
-          return Def->getOperand(1).getCImm()->getSExtValue();
-        return std::nullopt;
-      };
-      auto ConstVal1 = getConst8(Src1Reg);
-      auto ConstVal2 = getConst8(Src2Reg);
-
-      // Normalize: put constant in Src2
-      if (ConstVal1 && !ConstVal2) {
-        std::swap(Src1Reg, Src2Reg);
-        std::swap(ConstVal1, ConstVal2);
-      }
-
-      if (ConstVal2) {
+      // The combiner already moved a constant operand to Src2.
+      if (std::optional<int64_t> ConstVal2 = getConst8(Src2Reg)) {
         int64_t Val = *ConstVal2;
         if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI) ||
             !RBI.constrainGenericRegister(Src1Reg, Z80::GR8RegClass, MRI))
@@ -2115,10 +1805,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
         MI.eraseFromParent();
         return true;
       }
-
-      if (tryAluFIFold(Src1Reg, Src2Reg, DstReg, Z80::ALU_ADD) ||
-          tryAluFIFold(Src2Reg, Src1Reg, DstReg, Z80::ALU_ADD))
-        return true;
 
       // Constrain registers
       if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI) ||
@@ -2142,16 +1828,9 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       // 16-bit add
       // Check for constant +1/-1 to use INC rr/DEC rr
       {
-        MachineInstr *Def1 = MRI.getVRegDef(Src1Reg);
-        MachineInstr *Def2 = MRI.getVRegDef(Src2Reg);
         // G_ADD is commutative, check either operand for constant
-        auto getConstVal = [](MachineInstr *Def) -> std::optional<int64_t> {
-          if (Def && Def->getOpcode() == TargetOpcode::G_CONSTANT)
-            return Def->getOperand(1).getCImm()->getSExtValue();
-          return std::nullopt;
-        };
-        auto ConstVal1 = getConstVal(Def1);
-        auto ConstVal2 = getConstVal(Def2);
+        auto ConstVal1 = getConst8(Src1Reg);
+        auto ConstVal2 = getConst8(Src2Reg);
         // Prefer the non-constant as the source register
         // Check for small constants that can use repeated INC rr/DEC rr.
         // INC rr is 1 byte each, vs LD rr,nn (3 bytes) + ADD HL,rr (1 byte).
@@ -2203,18 +1882,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
                           Def1->getOperand(1).getReg() == Z80::HL;
         bool Src2FromHL = Def2 && Def2->getOpcode() == TargetOpcode::COPY &&
                           Def2->getOperand(1).getReg() == Z80::HL;
-        if (Src2FromHL && !Src1FromHL) {
+        if (Src2FromHL && !Src1FromHL)
           std::swap(Src1Reg, Src2Reg);
-          std::swap(Def1, Def2);
-        }
-
-        // Try fold: if either operand is a single-use G_LOAD from frame
-        // index, fold into ADD_HL_FI.  G_ADD is commutative, so try Src2
-        // first (preferred: Src1 stays in HL after HL-hint swap), then Src1.
-        if (STI.hasZ80() && CachedFoldCount > 2 &&
-            (tryFIFold(Src1Reg, Src2Reg, DstReg, Z80::ADD_HL_FI) ||
-             tryFIFold(Src2Reg, Src1Reg, DstReg, Z80::ADD_HL_FI)))
-          return true;
 
         // Src2 → GR16_BCDE (regalloc chooses BC or DE), Src1 → HL
         if (!RBI.constrainGenericRegister(Src2Reg, Z80::GR16_BCDERegClass, MRI))
@@ -2260,9 +1929,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
         return true;
       }
 
-      if (tryAluFIFold(Src1Reg, Src2Reg, DstReg, Z80::ALU_SUB))
-        return true;
-
       // Constrain registers
       if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI) ||
           !RBI.constrainGenericRegister(Src1Reg, Z80::GR8RegClass, MRI) ||
@@ -2307,12 +1973,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
         }
       }
 
-      // Try fold: if Src2 is a single-use G_LOAD from frame index,
-      // fold into SUB_HL_FI.  SUB is not commutative, so only Src2.
-      if (STI.hasZ80() && CachedFoldCount > 2 &&
-          tryFIFold(Src1Reg, Src2Reg, DstReg, Z80::SUB_HL_FI))
-        return true;
-
       // 16-bit sub
       if (!RBI.constrainGenericRegister(Src2Reg, Z80::GR16_BCDERegClass, MRI))
         return false;
@@ -2342,26 +2002,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
       // Identity fold: AND with 0xFF → COPY (for 8-bit)
       auto isAllOnesConst = [&](Register Reg) -> bool {
-        MachineInstr *Def = MRI.getVRegDef(Reg);
-        if (!Def)
-          return false;
-        if (Def->getOpcode() == TargetOpcode::G_CONSTANT)
-          return Def->getOperand(1).getCImm()->isAllOnesValue();
-        if (Def->getOpcode() == TargetOpcode::G_UNMERGE_VALUES) {
-          unsigned NumDefs = Def->getNumOperands() - 1;
-          Register SrcReg = Def->getOperand(NumDefs).getReg();
-          MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
-          if (!SrcDef || SrcDef->getOpcode() != TargetOpcode::G_CONSTANT)
-            return false;
-          uint64_t FullVal = SrcDef->getOperand(1).getCImm()->getZExtValue();
-          unsigned EltBits = MRI.getType(Reg).getSizeInBits();
-          uint64_t Mask = (1ULL << EltBits) - 1;
-          for (unsigned I = 0; I < NumDefs; ++I) {
-            if (Def->getOperand(I).getReg() == Reg)
-              return ((FullVal >> (I * EltBits)) & Mask) == Mask;
-          }
-        }
-        return false;
+        auto V = getConst8(Reg);
+        return V && (*V & 0xFF) == 0xFF;
       };
 
       // Zero fold: AND with 0 → result is always 0
@@ -2404,10 +2046,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           return true;
         }
 
-        if (!ImmVal && (tryAluFIFold(Src1Reg, Src2Reg, DstReg, Z80::ALU_AND) ||
-                        tryAluFIFold(Src2Reg, Src1Reg, DstReg, Z80::ALU_AND)))
-          return true;
-
         if (ImmVal)
           buildAccOp(MBB, MI, MI.getDebugLoc(), Z80::AND_Ac_n, DstReg, Src1Reg,
                      MRI)
@@ -2431,12 +2069,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     const LLT DstTy = MRI.getType(DstReg);
 
     if (DstTy.getSizeInBits() <= 8) {
-      unsigned AluOp =
-          Opcode == TargetOpcode::G_OR ? Z80::ALU_OR : Z80::ALU_XOR;
-      if (tryAluFIFold(Src1Reg, Src2Reg, DstReg, AluOp) ||
-          tryAluFIFold(Src2Reg, Src1Reg, DstReg, AluOp))
-        return true;
-
       if (!RBI.constrainGenericRegister(DstReg, Z80::GR8RegClass, MRI) ||
           !RBI.constrainGenericRegister(Src1Reg, Z80::GR8RegClass, MRI) ||
           !RBI.constrainGenericRegister(Src2Reg, Z80::GR8RegClass, MRI))
@@ -2444,27 +2076,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
       // Identity fold: OR/XOR with 0 → COPY
       auto isZeroConst = [&](Register Reg) -> bool {
-        MachineInstr *Def = MRI.getVRegDef(Reg);
-        if (!Def)
-          return false;
-        if (Def->getOpcode() == TargetOpcode::G_CONSTANT)
-          return Def->getOperand(1).getCImm()->isZero();
-        if (Def->getOpcode() == TargetOpcode::G_UNMERGE_VALUES) {
-          unsigned NumDefs = Def->getNumOperands() - 1;
-          Register SrcReg = Def->getOperand(NumDefs).getReg();
-          MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
-          if (!SrcDef || SrcDef->getOpcode() != TargetOpcode::G_CONSTANT)
-            return false;
-          uint64_t FullVal = SrcDef->getOperand(1).getCImm()->getZExtValue();
-          unsigned EltBits = MRI.getType(Reg).getSizeInBits();
-          for (unsigned I = 0; I < NumDefs; ++I) {
-            if (Def->getOperand(I).getReg() == Reg) {
-              return ((FullVal >> (I * EltBits)) & ((1ULL << EltBits) - 1)) ==
-                     0;
-            }
-          }
-        }
-        return false;
+        auto V = getConst8(Reg);
+        return V && (*V & 0xFF) == 0;
       };
 
       if (isZeroConst(Src2Reg)) {
@@ -2547,10 +2160,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           !RBI.constrainGenericRegister(ShiftAmtReg, Z80::GR8RegClass, MRI))
         return false;
 
-      if (ShiftAmt == 0) {
-        BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg)
-            .addReg(SrcReg);
-      } else if (ShiftAmt >= 16) {
+      if (ShiftAmt >= 16) {
         BuildMI(MBB, MI, DL, TII.get(Z80::LD_rr_nn), DstReg).addImm(0);
       } else if (ShiftAmt >= 8) {
         // The low byte moves up and shifts on its own, into the high half of
@@ -2633,10 +2243,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           !RBI.constrainGenericRegister(ShiftAmtReg, Z80::GR8RegClass, MRI))
         return false;
 
-      if (ShiftAmt == 0) {
-        BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg)
-            .addReg(SrcReg);
-      } else if (ShiftAmt >= 16) {
+      if (ShiftAmt >= 16) {
         BuildMI(MBB, MI, DL, TII.get(Z80::LD_rr_nn), DstReg).addImm(0);
       } else if (ShiftAmt >= 8) {
         // The high byte moves down, shifts on its own and is zero-extended.
@@ -2736,10 +2343,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
         }
       }
 
-      if (ShiftAmt == 0) {
-        BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg)
-            .addReg(SrcReg);
-      } else if (ShiftAmt >= 15) {
+      if (ShiftAmt >= 15) {
         // Sign extension: result = 0x0000 or 0xFFFF based on sign bit
         // Uses SEXT16 pseudo expanded post-RA to avoid clobbering src
         BuildMI(MBB, MI, DL, TII.get(Z80::SEXT16), DstReg).addReg(SrcReg);
@@ -2803,7 +2407,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       Amt = AmtDef->getOperand(1).getCImm()->getZExtValue() & 7;
 
     Register Result = SrcReg;
-    if (Amt == 4 && STI.hasSM83()) {
+    if (Amt == 4 && STI.isSM83()) {
       // SM83: SWAP A is a single-instruction nibble swap (rotate by 4).
       Result = emitAccUnary(MBB, MI, DL, Z80::SWAP_Ac, SrcReg, MRI);
     } else if (Amt > 0) {
@@ -2837,12 +2441,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     Register DstReg = MI.getOperand(0).getReg();
 
-    // If the result has no uses (fused into G_BRCOND), skip materialization.
-    if (MRI.use_nodbg_empty(DstReg)) {
-      MI.eraseFromParent();
-      return true;
-    }
-
     CmpInst::Predicate Pred =
         static_cast<CmpInst::Predicate>(MI.getOperand(1).getPredicate());
     Register LHS = MI.getOperand(2).getReg();
@@ -2855,17 +2453,9 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     Register Bool;
     if (LHSTy.getSizeInBits() <= 8) {
       // 8-bit comparison using generalized ALU pseudos.
-      // Check if RHS is a constant for immediate-form instructions.
-      auto getRHSConst = [&](Register Reg) -> std::optional<int64_t> {
-        MachineInstr *Def = MRI.getVRegDef(Reg);
-        if (Def && Def->getOpcode() == TargetOpcode::G_CONSTANT)
-          return Def->getOperand(1).getCImm()->getSExtValue();
-        return std::nullopt;
-      };
-
       // CP sets the carry when its left operand is below its right one.
       auto emitCP = [&](Register L, Register R) {
-        if (auto C = getRHSConst(R))
+        if (auto C = getConst8(R))
           buildAccOp(MBB, MI, MI.getDebugLoc(), Z80::CP_Ac_n, Register(), L,
                      MRI)
               .addImm(*C & 0xFF);
@@ -2910,7 +2500,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       case CmpInst::ICMP_SGE: {
         // The legalizer leaves a signed order only as x < 0 or x >= 0: the sign
         // bit, rotated down to bit 0.
-        std::optional<int64_t> RC = getRHSConst(RHS);
+        std::optional<int64_t> RC = getConst8(RHS);
         if (!RC || *RC != 0)
           return false;
         const DebugLoc &DL = MI.getDebugLoc();
@@ -3071,10 +2661,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     // Look through G_FREEZE — it's semantically a no-op that prevents
     // poison propagation but doesn't affect code generation.
-    MachineInstr *FreezeMI = nullptr;
     if (CondDef && CondDef->getOpcode() == TargetOpcode::G_FREEZE &&
         MRI.hasOneNonDBGUse(CondReg)) {
-      FreezeMI = CondDef;
       CondReg = CondDef->getOperand(1).getReg();
       CondDef = MRI.getVRegDef(CondReg);
     }
@@ -3082,11 +2670,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     if (CondDef && CondDef->getParent() == &MBB &&
         MRI.hasOneNonDBGUse(CondReg)) {
       if (CondDef->getOpcode() == TargetOpcode::G_ICMP) {
-        if (emitFusedCompareAndBranch(MBB, MI, *CondDef, MRI)) {
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
+        if (emitFusedCompareAndBranch(MBB, MI, *CondDef, MRI))
           return true;
-        }
       } else if (CondDef->getOpcode() == Z80::G_Z80_ICMP32) {
         auto Pred =
             static_cast<CmpInst::Predicate>(CondDef->getOperand(1).getImm());
@@ -3114,9 +2699,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           }
           BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(JumpOpc))
               .addMBB(TargetMBB);
-          CondDef->eraseFromParent();
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
           MI.eraseFromParent();
           return true;
         }
@@ -3152,9 +2734,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           }
           BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(JumpOpc))
               .addMBB(TargetMBB);
-          CondDef->eraseFromParent();
-          if (FreezeMI)
-            FreezeMI->eraseFromParent();
           MI.eraseFromParent();
           return true;
         }
@@ -3286,7 +2865,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
               GlobalValue *GV = cast<GlobalValue>(Func.getCallee());
 
               const auto &STI = MF.getSubtarget<Z80Subtarget>();
-              if (STI.hasSM83()) {
+              if (STI.isSM83()) {
                 BuildMI(MBB, MI, DL, TII.get(Z80::SEXT_GR8_GR16), Z80::DE)
                     .addReg(Orig1);
                 BuildMI(MBB, MI, DL, TII.get(Z80::SEXT_GR8_GR16), Z80::BC)
@@ -3294,7 +2873,10 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
                 BuildMI(MBB, MI, DL, TII.get(Z80::CALL_nn))
                     .addGlobalAddress(GV)
                     .addUse(Z80::DE, RegState::Implicit)
-                    .addUse(Z80::BC, RegState::Implicit);
+                    .addUse(Z80::BC, RegState::Implicit)
+                    .addRegMask(TRI.getCallPreservedMask(*MBB.getParent(),
+                                                         CallingConv::C))
+                    .addDef(Z80::BC, RegState::Implicit);
                 BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg)
                     .addReg(Z80::C);
               } else {
@@ -3305,7 +2887,10 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
                 BuildMI(MBB, MI, DL, TII.get(Z80::CALL_nn))
                     .addGlobalAddress(GV)
                     .addUse(Z80::HL, RegState::Implicit)
-                    .addUse(Z80::DE, RegState::Implicit);
+                    .addUse(Z80::DE, RegState::Implicit)
+                    .addRegMask(TRI.getCallPreservedMask(*MBB.getParent(),
+                                                         CallingConv::C))
+                    .addDef(Z80::DE, RegState::Implicit);
                 BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg)
                     .addReg(Z80::E);
               }
@@ -3753,7 +3338,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
                                     false));
     GlobalValue *GV = cast<GlobalValue>(Func.getCallee());
 
-    if (STI.hasSM83()) {
+    if (STI.isSM83()) {
       // SM83: DE=dividend, BC=divisor → BC=quot, HL=rem
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), Z80::DE)
           .addReg(LHSReg);
@@ -3762,7 +3347,11 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::CALL_nn))
           .addGlobalAddress(GV)
           .addUse(Z80::DE, RegState::Implicit)
-          .addUse(Z80::BC, RegState::Implicit);
+          .addUse(Z80::BC, RegState::Implicit)
+          .addRegMask(
+              TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+          .addDef(Z80::BC, RegState::Implicit)
+          .addDef(Z80::HL, RegState::Implicit);
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), QuotReg)
           .addReg(Z80::BC);
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), RemReg)
@@ -3776,7 +3365,11 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::CALL_nn))
           .addGlobalAddress(GV)
           .addUse(Z80::HL, RegState::Implicit)
-          .addUse(Z80::DE, RegState::Implicit);
+          .addUse(Z80::DE, RegState::Implicit)
+          .addRegMask(
+              TRI.getCallPreservedMask(*MBB.getParent(), CallingConv::C))
+          .addDef(Z80::DE, RegState::Implicit)
+          .addDef(Z80::HL, RegState::Implicit);
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), QuotReg)
           .addReg(Z80::DE);
       BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY), RemReg)
@@ -3850,7 +3443,7 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           .addReg(PortReg);
 
       // IN r,(C), into any register
-      BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::IN8_C), DstReg);
+      BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::IN_r_C), DstReg);
 
       MI.eraseFromParent();
       return true;
@@ -3873,7 +3466,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
           .addReg(PortReg);
 
       // OUT (C),r, from any register
-      BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::OUT8_C)).addReg(ValueReg);
+      BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Z80::OUT_C_r))
+          .addReg(ValueReg);
 
       MI.eraseFromParent();
       return true;

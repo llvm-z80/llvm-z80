@@ -11,13 +11,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "Z80MCAsmInfo.h"
-#include "MCTargetDesc/Z80MCExpr.h"
 #include "Z80MCTargetDesc.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/MC/MCSection.h"
-#include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/TargetParser/Triple.h"
@@ -32,20 +30,6 @@ cl::opt<Z80AsmFormatTy> Z80AsmFormat(
         clEnumValN(Z80AsmFormat_SDASZ80, "sdasz80", "SDCC sdasz80 compatible"),
         clEnumValN(Z80AsmFormat_Z88DK, "z88dk", "z88dk (z80asm) compatible")));
 
-static const MCAsmInfo::AtSpecifier AtSpecifiers[] = {
-    {Z80MCExpr::VK_IMM8, "z80_imm8"},
-    {Z80MCExpr::VK_IMM16, "z80_imm16"},
-    {Z80MCExpr::VK_ADDR8, "z80_8"},
-    {Z80MCExpr::VK_ADDR16, "z80_16"},
-    {Z80MCExpr::VK_ADDR16_LO, "z80_16lo"},
-    {Z80MCExpr::VK_ADDR16_HI, "z80_16hi"},
-    {Z80MCExpr::VK_ADDR24, "z80_24"},
-    {Z80MCExpr::VK_ADDR24_BANK, "z80_24bank"},
-    {Z80MCExpr::VK_ADDR24_SEGMENT, "z80_24segment"},
-    {Z80MCExpr::VK_ADDR24_SEGMENT_LO, "z80_24segmentlo"},
-    {Z80MCExpr::VK_ADDR24_SEGMENT_HI, "z80_24segmenthi"},
-};
-
 Z80MCAsmInfo::Z80MCAsmInfo(const Triple &TT, const MCTargetOptions &Options)
     : MCAsmInfoELF(Options) {
   // While the platform uses 2-byte pointers, the ELF files use 4-byte ones;
@@ -55,28 +39,7 @@ Z80MCAsmInfo::Z80MCAsmInfo(const Triple &TT, const MCTargetOptions &Options)
   SeparatorString = "\n";
   CommentString = ";";
   UseMotorolaIntegers = true;
-  // Maximum instruction length across all supported subtargets.
-  MaxInstLength = 7;
   SupportsDebugInformation = true;
-
-  initializeAtSpecifiers(AtSpecifiers);
-}
-
-static unsigned getZ80MaxInstLength(const MCSubtargetInfo *STI,
-                                    unsigned Default) {
-  if (!STI)
-    return Default;
-
-  // Z80 max instruction length:
-  // - Basic Z80: 4 bytes (prefix + opcode + 2 bytes operand)
-  // - eZ80: 6 bytes (ADL prefix + DD/FD + CB + displacement + opcode + operand)
-  if (STI->hasFeature(Z80::FeatureEZ80))
-    return 6;
-  return 4;
-}
-
-unsigned Z80MCAsmInfo::getMaxInstLength(const MCSubtargetInfo *STI) const {
-  return getZ80MaxInstLength(STI, MaxInstLength);
 }
 
 //===----------------------------------------------------------------------===//
@@ -96,6 +59,8 @@ Z80MCAsmInfoSDCC::Z80MCAsmInfoSDCC(const Triple &TT,
   AssemblerDialect = 1;
   IsSDCC = true;
   SupportsQuotedNames = false;
+  AllowDollarAtStartOfIdentifier = true;
+  AllowDollarLocalLabels = true;
 
   // Suppress ELF-specific directives
   HasDotTypeDotSizeDirective = false;
@@ -126,12 +91,6 @@ Z80MCAsmInfoSDCC::Z80MCAsmInfoSDCC(const Triple &TT,
   // Labels
   GlobalDirective = "\t.globl\t";
   InternalSymbolPrefix = ".L";
-
-  initializeAtSpecifiers(AtSpecifiers);
-}
-
-unsigned Z80MCAsmInfoSDCC::getMaxInstLength(const MCSubtargetInfo *STI) const {
-  return getZ80MaxInstLength(STI, MaxInstLength);
 }
 
 StringRef Z80MCAsmInfoSDCC::getAreaName(StringRef Name) {
@@ -189,8 +148,6 @@ Z80MCAsmInfoZ88DK::Z80MCAsmInfoZ88DK(const Triple &TT,
   // weak-reference directive also keeps local aliases local.
   WeakDirective = "\tGLOBAL\t";
   WeakRefDirective = "\tGLOBAL\t";
-
-  initializeAtSpecifiers(AtSpecifiers);
 }
 
 StringRef Z80MCAsmInfoZ88DK::getSectionName(StringRef Name) {
@@ -212,10 +169,6 @@ StringRef Z80MCAsmInfoZ88DK::getSectionName(StringRef Name) {
       !all_of(Name, [](char C) { return isAlnum(C) || C == '_'; }))
     return "";
   return Name;
-}
-
-unsigned Z80MCAsmInfoZ88DK::getMaxInstLength(const MCSubtargetInfo *STI) const {
-  return getZ80MaxInstLength(STI, MaxInstLength);
 }
 
 void Z80MCAsmInfoZ88DK::printSwitchToSection(const MCSection &Section,

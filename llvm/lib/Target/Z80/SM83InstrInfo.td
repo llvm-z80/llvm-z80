@@ -11,31 +11,30 @@
 //
 //===----------------------------------------------------------------------===//
 
-let Predicates = [HasSM83], DecoderNamespace = "SM83" in {
+let Predicates = [IsSM83], DecoderNamespace = "SM83" in {
 
 //===----------------------------------------------------------------------===//
 //  Hardware Instructions
 //===----------------------------------------------------------------------===//
 
-// SWAP A - Swap upper and lower nibbles of A (CB 37)
-// On Z80, this opcode slot (CB 0b110rrr) is the undocumented SLL.
-// SM83 uses it as a nibble swap instruction.
-def SWAP_A : InstCB<"swap a", 0x37> {
-  let Uses = [A];
-  let Defs = [A, FLAGS];
-}
+// SWAP r / SWAP (HL)
+let mayLoad = 0, mayStore = 0, hasSideEffects = 0 in
+def SWAP_r : CBRotate<"swap", 0b110>;
+let mayLoad = true, mayStore = true, hasSideEffects = false in
+def SWAP_HLind : InstCB<"swap (hl)", 0x36> { let Uses = [HL]; let Defs = [F]; }
 
 // SM83 RETI - Return from interrupt (opcode 0xD9)
 // Unlike Z80 RETI (ED 4D), SM83 RETI is a single-byte instruction
 // that atomically enables interrupts (IME=1) and returns.
 // No conflict: SM83 DecoderNamespace separates from Z80's EXX (also 0xD9).
-def SM83_RETI : Inst8<"reti", 0xD9>, InstReturn;
+let isReturn = true, isTerminator = true, isBarrier = true in
+def SM83_RETI : Inst8<"reti", 0xD9>;
 
 // LDHL SP,e - Load SP + signed 8-bit offset into HL (opcode 0xF8)
 // sdasgb syntax: ldhl sp,#imm
-def LDHL_SP_e : Inst16SImm<"ldhl sp,", 0xF8> {
+def LDHL_SP_e : Inst16<"ldhl sp,", 0xF8, SImm8Mode> {
   let Uses = [SP];
-  let Defs = [HL, FLAGS];
+  let Defs = [HL, F];
   let mayLoad = 0;
   let mayStore = 0;
   let hasSideEffects = 0;
@@ -43,9 +42,9 @@ def LDHL_SP_e : Inst16SImm<"ldhl sp,", 0xF8> {
 
 // ADD SP,e - Add signed 8-bit immediate to SP (opcode 0xE8)
 // sdasgb syntax: add sp,#imm
-def ADD_SP_e : Inst16SImm<"add sp,", 0xE8> {
+def ADD_SP_e : Inst16<"add sp,", 0xE8, SImm8Mode> {
   let Uses = [SP];
-  let Defs = [SP, FLAGS];
+  let Defs = [SP, F];
 }
 
 // LD (nn),A - Store A to direct address (opcode 0xEA)
@@ -61,6 +60,20 @@ def SM83_LD_nnind_A : Inst24<"ld", 0xEA, DirectMode> {
 let mayLoad = true, mayStore = false, hasSideEffects = false in
 def SM83_LD_A_nnind : Inst24<"ld a,", 0xFA, DirectMode> {
   let Defs = [A];
+}
+
+// LD (nn),SP
+let mayLoad = false, mayStore = true, hasSideEffects = false in
+def SM83_LD_nnind_SP : Inst24<"ld", 0x08, DirectMode> {
+  let AsmString = "ld ( $imm ),sp";
+  let Uses = [SP];
+}
+
+// STOP
+def STOP : Z80Inst16<"stop"> {
+  let Inst{7-0} = 0x10;
+  let Inst{15-8} = 0x00;
+  let InOperandList = (ins);
 }
 
 // LD (HL+),A - Store A to (HL) then increment HL (opcode 0x22)
@@ -108,11 +121,12 @@ def LD_A_HLD : Inst8<"ld a, (hl-)", 0x3A> {
 //===----------------------------------------------------------------------===//
 
 // Indirect call through HL via __call_hl trampoline.
-let isPseudo = true in
-def CALL_HL : Z80Inst<"call\t__call_hl">, InstCall {
-  let InOperandList = (ins);
+def CALL_HL : Z80Pseudo<(outs), (ins)> {
+  let isCall = true;
   let Uses = [HL];
-  let Defs = [A, BC, DE, HL, FLAGS];
+  let mayLoad = true;
+  let mayStore = true;
+  let hasSideEffects = true;
 }
 
 //===----------------------------------------------------------------------===//
@@ -121,27 +135,14 @@ def CALL_HL : Z80Inst<"call\t__call_hl">, InstCall {
 
 // LDH (n),A - Store A to high page address 0xFF00+n (opcode 0xE0)
 let mayLoad = false, mayStore = true, hasSideEffects = true in
-def SM83_LDH_nind_A : Z80Inst<"ldh"> {
-  let Size = 2;
-  bits<8> port;
-  bits<16> Inst;
-  let Inst{7-0} = 0xE0;
-  let Inst{15-8} = port;
-  let InOperandList = (ins hram8:$port);
-  let AsmString = "ldh ( $port ), a";
+def SM83_LDH_nind_A : Inst16<"ldh", 0xE0, HRAMMode> {
+  let AsmString = "ldh ( $imm ), a";
   let Uses = [A];
 }
 
 // LDH A,(n) - Load A from high page address 0xFF00+n (opcode 0xF0)
 let mayLoad = true, mayStore = false, hasSideEffects = true in
-def SM83_LDH_A_nind : Z80Inst<"ldh a,"> {
-  let Size = 2;
-  bits<8> port;
-  bits<16> Inst;
-  let Inst{7-0} = 0xF0;
-  let Inst{15-8} = port;
-  let InOperandList = (ins hram8:$port);
-  let AsmString = "ldh a, ( $port )";
+def SM83_LDH_A_nind : Inst16<"ldh a,", 0xF0, HRAMMode> {
   let Defs = [A];
 }
 
@@ -162,4 +163,4 @@ def SM83_LDH_A_Cind : Inst8<"ldh a, (c)", 0xF2> {
   let hasSideEffects = true;
 }
 
-} // Predicates = [HasSM83]
+} // Predicates = [IsSM83]
