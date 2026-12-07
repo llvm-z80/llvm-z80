@@ -570,13 +570,15 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
       .lower();
 
   // G_CTPOP, G_CTLZ, G_CTTZ
-  // i8:   lower
-  // i16+: narrow (i8 count, source in halves)
+  // i8:       lower
+  // i16-i128: narrow (i8 count, source in halves)
+  // i256+:    narrow (i16 count, source in halves)
   getActionDefinitionsBuilder(
       {G_CTPOP, G_CTLZ, G_CTLZ_ZERO_POISON, G_CTTZ, G_CTTZ_ZERO_POISON})
       .minScalar(1, S8)
       .widenScalarToNextPow2(1)
-      .maxScalar(0, S8)
+      .maxScalarIf(LegalityPredicates::scalarNarrowerThan(1, 256), 0, S8)
+      .maxScalar(0, S16)
       .narrowScalarIf(LegalityPredicates::scalarWiderThan(1, 8),
                       [](const LegalityQuery &Q) {
                         return std::pair(

@@ -13,6 +13,7 @@
 
 #include "Z80.h"
 #include "Z80Subtarget.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/Combiner.h"
 #include "llvm/CodeGen/GlobalISel/CombinerHelper.h"
@@ -24,11 +25,14 @@
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetPassConfig.h"
 #include "llvm/CodeGenTypes/LowLevelType.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
+#include <cstdint>
 
 #define GET_GICOMBINER_DEPS
 #include "Z80GenPreLegalizeGICombiner.inc"
