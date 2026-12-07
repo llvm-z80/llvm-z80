@@ -1,7 +1,5 @@
 // RUN: %cc %s -o %t
 // RUN: %run --expect-result=0x00FF %t
-// RUN: %cc -ffast-math %s -o %t.fast
-// RUN: %run --expect-result=0x00FF %t.fast
 
 /* Integer to f32 and f32 to integer conversions, and round trips. */
 typedef unsigned char uint8_t;

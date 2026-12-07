@@ -1,28 +1,6 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
 	.area _CODE
-	.globl ___divsf3_fast
 	.globl ___divsf3
-
-;===------------------------------------------------------------------------===;
-; ___divsf3_fast - Fast-math float division (no NaN/Inf/zero checks)
-;===------------------------------------------------------------------------===;
-
-___divsf3_fast:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
-	ld	hl, #-14
-	add	hl, sp
-	ld	sp, hl
-	ld	a, -1(ix)
-	xor	7(ix)
-	and	#0x80
-	ld	-5(ix), a
-	jp	__div_unpack_a
 
 ;===------------------------------------------------------------------------===;
 ; ___divsf3 - IEEE 754 single-precision floating point division
@@ -114,7 +92,6 @@ __div_b_nz:
 	or	-3(ix)
 	or	-4(ix)
 	jp	z, __div_zero		; 0/x = 0
-__div_unpack_a:
 
 	; --- Unpack a (dividend) ---
 	ld	a, -1(ix)

@@ -3,7 +3,6 @@
 	.globl ___unordsf2
 	.globl ___gtsf2
 	.globl ___gesf2
-	.globl ___cmpsf2_fast
 	.globl ___cmpsf2
 	.globl ___eqsf2
 	.globl ___nesf2
@@ -128,24 +127,6 @@ __cmpgt_nan_a_no:
 	or	4(ix)
 	jp	nz, __cmp_lt		; b is NaN → return -1
 	jp	__cmp_begin		; not NaN (exp=255, mant=0 → Inf)
-
-;===------------------------------------------------------------------------===;
-; ___cmpsf2_fast - Fast-math float comparison (no NaN/±0 checks)
-;
-; Input:  HLDE = a, stack = b
-; Output: DE = -1 (a<b), 0 (a==b), +1 (a>b)
-;===------------------------------------------------------------------------===;
-___cmpsf2_fast:
-___eqsf2_fast:
-___nesf2_fast:
-___ltsf2_fast:
-___lesf2_fast:
-___gtsf2_fast:
-___gesf2_fast:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	jp	__cmp_begin
 
 ;===------------------------------------------------------------------------===;
 ; ___cmpsf2 / ___eqsf2 / ___nesf2 / ___ltsf2 / ___lesf2
