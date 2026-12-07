@@ -403,8 +403,7 @@ void LegalizerHelper::buildWidenedRemergeToDst(Register DstReg, LLT LCMTy,
   llvm_unreachable("unhandled case");
 }
 
-RTLIB::Libcall LegalizerHelper::getRTLibDesc(unsigned Opcode,
-                                             unsigned Size) const {
+static RTLIB::Libcall getRTLibDesc(unsigned Opcode, unsigned Size) {
 #define RTLIBCASE_INT(LibcallPrefix)                                           \
   do {                                                                         \
     switch (Size) {                                                            \
@@ -454,24 +453,8 @@ RTLIB::Libcall LegalizerHelper::getRTLibDesc(unsigned Opcode,
     RTLIBCASE_INT(SREM_I);
   case TargetOpcode::G_UREM:
     RTLIBCASE_INT(UREM_I);
-  case TargetOpcode::G_SDIVREM:
-    RTLIBCASE_INT(SDIVREM_I);
-  case TargetOpcode::G_UDIVREM:
-    RTLIBCASE_INT(UDIVREM_I);
   case TargetOpcode::G_CTLZ_ZERO_POISON:
     RTLIBCASE_INT(CTLZ_I);
-  case TargetOpcode::G_LSHR:
-    RTLIBCASE_INT(SRL_I);
-  case TargetOpcode::G_ASHR:
-    RTLIBCASE_INT(SRA_I);
-  case TargetOpcode::G_SHL:
-    RTLIBCASE_INT(SHL_I);
-  case TargetOpcode::G_ROTL:
-    RTLIBCASE_INT(ROTL_I);
-  case TargetOpcode::G_ROTR:
-    RTLIBCASE_INT(ROTR_I);
-   case TargetOpcode::G_BSWAP:
-    RTLIBCASE_INT(BSWAP_I);
   case TargetOpcode::G_FADD:
     RTLIBCASE(ADD_F);
   case TargetOpcode::G_FSUB:
@@ -1363,7 +1346,6 @@ LegalizerHelper::libcall(MachineInstr &MI, LostDebugLocObserver &LocObserver) {
   case TargetOpcode::G_UDIV:
   case TargetOpcode::G_SREM:
   case TargetOpcode::G_UREM:
-  case TargetOpcode::G_BSWAP:
   case TargetOpcode::G_CTLZ_ZERO_POISON: {
     LLT LLTy = MRI.getType(MI.getOperand(0).getReg());
     unsigned Size = LLTy.getSizeInBits();

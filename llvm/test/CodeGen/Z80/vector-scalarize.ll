@@ -35,6 +35,16 @@ define i16 @extract_dyn(i16 %i) {
   ret i16 %e
 }
 
+; A dynamic insert index past the end stays inside the stack temporary.
+; CHECK-LABEL: insert_dyn:
+; CHECK:       sub 3
+; CHECK:       ld hl,3
+define i16 @insert_dyn(i16 %i, i16 %x) {
+  %v = insertelement <4 x i16> <i16 1, i16 2, i16 3, i16 4>, i16 %x, i16 %i
+  %e = extractelement <4 x i16> %v, i16 3
+  ret i16 %e
+}
+
 ; Compare + select with i1 vector intermediates.
 ; CHECK-LABEL: vmax:
 define void @vmax(ptr %p, ptr %q) {

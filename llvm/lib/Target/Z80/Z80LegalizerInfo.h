@@ -1,13 +1,14 @@
-//===-- Z80LegalizerInfo.h - Z80 Legalizer ----------------------*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares the interface that Z80 uses to legalize generic MIR.
-//
+///
+/// \file
+/// This file declares the Z80 specific subclass of LegalizerInfo.
+///
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_LIB_TARGET_Z80_Z80LEGALIZERINFO_H
@@ -32,4 +33,4 @@ public:
 
 } // namespace llvm
 
-#endif // not LLVM_LIB_TARGET_Z80_Z80LEGALIZERINFO_H
+#endif // LLVM_LIB_TARGET_Z80_Z80LEGALIZERINFO_H

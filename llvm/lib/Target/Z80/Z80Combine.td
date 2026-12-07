@@ -73,10 +73,17 @@ def narrow_wide_arith : GICombineGroup<
   [narrow_add_of_regs, narrow_sub_of_regs, narrow_mul_of_regs,
    narrow_small_mul]>;
 
+// mul x, c -> shifts and adds, when the expansion is short
+def mul_by_constant : GICombineRule<
+  (defs root:$dst, build_fn_matchinfo:$matchinfo),
+  (match (G_MUL i16:$dst, $x, $c):$mul,
+         [{ return matchMulByConstant(*${mul}, MRI, ${matchinfo}); }]),
+  (apply [{ Helper.applyBuildFn(*${mul}, ${matchinfo}); }])>;
+
 // Pre-legalization: the narrowing rules and all standard combines.
 def Z80PreLegalizerCombiner : GICombiner<
   "Z80PreLegalizerCombinerImpl",
-  [narrow_byte_division, narrow_wide_arith, all_combines]>;
+  [narrow_byte_division, narrow_wide_arith, mul_by_constant, all_combines]>;
 
 // ptr_add (global_value @g + o), c -> global_value @g + (o + c)
 // TODO: Do not fold when nearby addresses are used in a row.
@@ -87,9 +94,18 @@ def fold_global_offset : GICombineRule<
          (G_PTR_ADD $dst, $base, $c):$mi),
   (apply [{ applyFoldGlobalOffset(*${mi}, ${gv}, ${imm}, B); }])>;
 
+// icmp ugt, x, c -> icmp uge, x, c + 1
+// icmp ule, x, c -> icmp ult, x, c + 1
+def adjust_icmp_imm : GICombineRule<
+  (defs root:$root, build_fn_matchinfo:$matchinfo),
+  (match (wip_match_opcode G_ICMP, G_Z80_ICMP32, G_Z80_ICMP64):$root,
+         [{ return matchAdjustICmpImm(*${root}, MRI, ${matchinfo}); }]),
+  (apply [{ Helper.applyBuildFn(*${root}, ${matchinfo}); }])>;
+
 // Post-legalization: selective combines that preserve legality.
 def Z80PostLegalizerCombiner : GICombiner<
   "Z80PostLegalizerCombinerImpl",
   [copy_prop, identity_combines, merge_combines, shifts_too_big,
    width_reduction_combines, constant_fold_binops, constant_fold_cast_op,
-   commute_constant_to_rhs, redundant_and, fold_global_offset]>;
+   commute_constant_to_rhs, redundant_and, fold_global_offset,
+   adjust_icmp_imm]>;

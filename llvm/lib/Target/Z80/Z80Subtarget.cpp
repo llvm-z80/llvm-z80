@@ -16,6 +16,7 @@
 #include "SM83CallLowering.h"
 #include "Z80CallLowering.h"
 #include "Z80InstructionSelector.h"
+#include "Z80LegalizerInfo.h"
 
 using namespace llvm;
 
@@ -29,7 +30,7 @@ Z80Subtarget::Z80Subtarget(const Triple &TT, StringRef CPU, StringRef FS,
                            const Z80TargetMachine &TM)
     : Z80GenSubtargetInfo(TT, CPU, /*TuneCPU=*/CPU, FS),
       InstrInfo(initializeSubtargetDependencies(CPU, FS)), TLInfo(TM, *this),
-      Legalizer(*this),
+      Legalizer(std::make_unique<Z80LegalizerInfo>(*this)),
       InstSelector(createZ80InstructionSelector(TM, *this, RegBankInfo)),
       InlineAsmLoweringInfo(&TLInfo) {
   switch (Z80ProcFamily) {

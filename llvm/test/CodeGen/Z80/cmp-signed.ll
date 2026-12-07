@@ -1,4 +1,4 @@
-; RUN: llc -verify-machineinstrs -mtriple=z80 -z80-asm-format=sdasz80 -O0 < %s | FileCheck %s
+; RUN: llc -verify-machineinstrs -mtriple=z80 -z80-asm-format=sdasz80 -O1 < %s | FileCheck %s
 
 ; A signed order is the unsigned one with the sign bit of both sides flipped,
 ; which for pairs is in their high bytes.

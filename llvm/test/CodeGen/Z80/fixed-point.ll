@@ -10,6 +10,7 @@ declare i16 @llvm.smul.fix.sat.i16(i16, i16, i32)
 declare i16 @llvm.umul.fix.sat.i16(i16, i16, i32)
 declare i16 @llvm.sdiv.fix.i16(i16, i16, i32)
 declare i16 @llvm.udiv.fix.i16(i16, i16, i32)
+declare i16 @llvm.udiv.fix.sat.i16(i16, i16, i32)
 declare i8 @llvm.smul.fix.i8(i8, i8, i32)
 
 define i16 @smulfix(i16 %a, i16 %b) nounwind {
@@ -55,6 +56,20 @@ define i16 @udivfix(i16 %a, i16 %b) nounwind {
 ; SM83-LABEL: udivfix:
 ; SM83:       ret
   %r = call i16 @llvm.udiv.fix.i16(i16 %a, i16 %b, i32 4)
+  ret i16 %r
+}
+
+; Unsigned saturation clamps the quotient to 0xffff.
+define i16 @udivfixsat(i16 %a, i16 %b) nounwind {
+; CHECK-LABEL: udivfixsat:
+; CHECK:       call ___udivsi3
+; CHECK:       ret c
+; CHECK:       ld de,65535
+; SM83-LABEL: udivfixsat:
+; SM83:       call ___udivsi3
+; SM83:       ret c
+; SM83:       ld bc,65535
+  %r = call i16 @llvm.udiv.fix.sat.i16(i16 %a, i16 %b, i32 4)
   ret i16 %r
 }
 

@@ -108,6 +108,30 @@ define i8 @unsigned_le_value(i8 %x) {
   ret i8 %r
 }
 
+; An unsigned compare with 0x80 tests bit 7.
+define void @unsigned_high_bit_branch(i8 %x) {
+; CHECK-LABEL: unsigned_high_bit_branch:
+; CHECK:         add a,a
+; CHECK-NEXT:    ret nc
+  %c = icmp ugt i8 %x, 127
+  br i1 %c, label %t, label %f
+t:
+  call void @g()
+  br label %f
+f:
+  ret void
+}
+
+define i8 @unsigned_high_bit_value(i8 %x) {
+; CHECK-LABEL: unsigned_high_bit_value:
+; CHECK:         rlca
+; CHECK-NEXT:    and 1
+; CHECK-NEXT:    ret
+  %c = icmp uge i8 %x, 128
+  %r = zext i1 %c to i8
+  ret i8 %r
+}
+
 ; The sign of a pair is in its high byte.
 define void @pair_sign_branch(i16 %x) {
 ; CHECK-LABEL: pair_sign_branch:
