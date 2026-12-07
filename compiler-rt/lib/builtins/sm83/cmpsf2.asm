@@ -1,7 +1,6 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
 	.area _CODE
 	.globl ___unordsf2
-	.globl ___cmpsf2_fast
 	.globl ___cmpsf2
 	.globl ___eqsf2
 	.globl ___nesf2
@@ -63,19 +62,6 @@ __sm_unord_yes:
 	pop	hl		; return address
 	add	sp, #4		; callee-cleanup: skip 4 bytes of stack args
 	jp	(hl)
-
-;===------------------------------------------------------------------------===;
-; ___cmpsf2_fast - Fast-math float comparison (no NaN/±0 checks)
-;===------------------------------------------------------------------------===;
-___cmpsf2_fast:
-___eqsf2_fast:
-___nesf2_fast:
-___ltsf2_fast:
-___lesf2_fast:
-___gtsf2_fast:
-___gesf2_fast:
-	push	de
-	jp	__sm_cmp_begin
 
 ;===------------------------------------------------------------------------===;
 ; ___cmpsf2 / ___eqsf2 / ___nesf2 / ___ltsf2 / ___lesf2

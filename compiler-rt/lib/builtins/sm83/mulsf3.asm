@@ -1,24 +1,6 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
 	.area _CODE
-	.globl ___mulsf3_fast
 	.globl ___mulsf3
-
-;===------------------------------------------------------------------------===;
-; ___mulsf3_fast - Fast-math float multiplication (no NaN/Inf/zero checks)
-;===------------------------------------------------------------------------===;
-
-___mulsf3_fast:
-	push	de
-	push	bc
-	add	sp, #-12
-	ldhl	sp, #15
-	ld	a, (hl)
-	ldhl	sp, #21
-	xor	(hl)
-	and	#0x80
-	ldhl	sp, #9
-	ld	(hl), a
-	jp	__sm_mul_unpack_a
 
 ;===------------------------------------------------------------------------===;
 ; ___mulsf3 - Float multiplication (IEEE 754 compliant)
@@ -140,7 +122,6 @@ __sm_mul_b_ok:
 	ldhl	sp, #18
 	or	(hl)
 	jp	z, __sm_mul_zero
-__sm_mul_unpack_a:
 
 	; --- Unpack a → multiplicand in D:B:C ---
 	ldhl	sp, #15

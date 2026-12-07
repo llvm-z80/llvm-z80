@@ -54,17 +54,6 @@ constexpr LLT S64 = LLT::scalar(64);
 constexpr LLT S128 = LLT::scalar(128);
 constexpr LLT P0 = LLT::pointer(0, 16);
 
-/// Check if all three fast-math flags (nnan, ninf, nsz) are set.
-/// If only some are set, emit a one-time remark so the user knows why the
-/// fast soft-float path was not selected.
-static bool hasAllFastFlags(const MachineInstr &MI,
-                            MachineIRBuilder &MIRBuilder) {
-  bool NoNans = MI.getFlag(MachineInstr::FmNoNans);
-  bool NoInfs = MI.getFlag(MachineInstr::FmNoInfs);
-  bool Nsz = MI.getFlag(MachineInstr::FmNsz);
-  return NoNans && NoInfs && Nsz;
-}
-
 static bool hasLibcall(MachineIRBuilder &B, RTLIB::Libcall LC) {
   return B.getMF().getSubtarget().getTargetLowering()->getLibcallImpl(LC) !=
          RTLIB::Unsupported;
@@ -124,12 +113,11 @@ static FCmpLibcall threeWayFCmpLibcall(CmpInst::Predicate P) {
 
 // Pick the libcall for ordered predicate \p P, trying in order:
 //   1. A boolean comparison for P, then for P with the operands swapped.
-//   2. A three-way comparison, the fast-math routine first.
+//   2. A three-way comparison.
 //   3. With \p NoNaNs, a boolean comparison for the inverse of P, with the
 //      result negated.
-static std::optional<FCmpLibcall> selectFCmpLibcall(MachineIRBuilder &B,
-                                                    CmpInst::Predicate P,
-                                                    bool Fast, bool NoNaNs) {
+static std::optional<FCmpLibcall>
+selectFCmpLibcall(MachineIRBuilder &B, CmpInst::Predicate P, bool NoNaNs) {
   for (bool Swap : {false, true}) {
     RTLIB::Libcall LC =
         booleanFCmpLibcall(Swap ? CmpInst::getSwappedPredicate(P) : P);
@@ -138,8 +126,6 @@ static std::optional<FCmpLibcall> selectFCmpLibcall(MachineIRBuilder &B,
   }
 
   FCmpLibcall ThreeWay = threeWayFCmpLibcall(P);
-  if (Fast && hasLibcall(B, RTLIB::Z80_FCMP3_F32_FAST))
-    return FCmpLibcall{RTLIB::Z80_FCMP3_F32_FAST, ThreeWay.Test};
   if (hasLibcall(B, ThreeWay.LC))
     return ThreeWay;
 
@@ -174,7 +160,6 @@ static bool legalizeFCmp(LegalizerHelper &Helper, MachineInstr &MI,
   Type *I16Ty = Type::getInt16Ty(Ctx);
   LLT BoolTy = MRI.getType(Dst);
 
-  bool Fast = hasAllFastFlags(MI, B);
   bool NoNaNs =
       MI.getFlag(MachineInstr::FmNoNans) || !hasLibcall(B, RTLIB::UO_F32);
 
@@ -202,7 +187,7 @@ static bool legalizeFCmp(LegalizerHelper &Helper, MachineInstr &MI,
       !NoNaNs && ((IsUnordered && Pred != CmpInst::FCMP_UNE) || IsONE);
 
   std::optional<FCmpLibcall> Call =
-      selectFCmpLibcall(B, CmpInst::getOrderedPredicate(Pred), Fast, NoNaNs);
+      selectFCmpLibcall(B, CmpInst::getOrderedPredicate(Pred), NoNaNs);
   if (!Call)
     return false;
 
@@ -703,14 +688,12 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
   // G_SHUFFLE_VECTOR
   getActionDefinitionsBuilder(G_SHUFFLE_VECTOR).lower();
 
-  // Arithmetic: f32 → custom (selects fast-math or IEEE libcall)
-  // When fast-math flags (nnan) are set, calls __addsf3_fast etc.
-  // which skip NaN/Inf/zero special-case checks for ~20% speedup.
-  // f64 → libcall (__adddf3, __subdf3, __muldf3, __divdf3) — unimplemented
+  // G_FADD, G_FSUB, G_FMUL, G_FDIV
+  // f32: libcall (__addsf3)
+  // f64: libcall (__adddf3, no runtime)
   getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FDIV})
-      .customFor({S32})
+      .libcallFor({S32, S64})
       .scalarize(0)
-      .libcallFor({S64})
       .minScalar(0, S32);
 
   // Comparison: f32 → custom (returns i16 tri-state)
@@ -1259,50 +1242,6 @@ bool Z80LegalizerInfo::legalizeCustom(LegalizerHelper &Helper, MachineInstr &MI,
     } else {
       MIRBuilder.buildLoad(Dst, Addr, MachinePointerInfo(), Align(1));
     }
-    MI.eraseFromParent();
-    return true;
-  }
-
-  case TargetOpcode::G_FADD:
-  case TargetOpcode::G_FSUB:
-  case TargetOpcode::G_FMUL:
-  case TargetOpcode::G_FDIV: {
-    MachineFunction &MF = MIRBuilder.getMF();
-    auto &Ctx = MF.getFunction().getContext();
-    Type *F32Ty = Type::getFloatTy(Ctx);
-    Register Dst = MI.getOperand(0).getReg();
-    Register LHS = MI.getOperand(1).getReg();
-    Register RHS = MI.getOperand(2).getReg();
-
-    RTLIB::Libcall LC, FastLC;
-    switch (MI.getOpcode()) {
-    case TargetOpcode::G_FADD:
-      LC = RTLIB::ADD_F32;
-      FastLC = RTLIB::Z80_ADD_F32_FAST;
-      break;
-    case TargetOpcode::G_FSUB:
-      LC = RTLIB::SUB_F32;
-      FastLC = RTLIB::Z80_SUB_F32_FAST;
-      break;
-    case TargetOpcode::G_FMUL:
-      LC = RTLIB::MUL_F32;
-      FastLC = RTLIB::Z80_MUL_F32_FAST;
-      break;
-    case TargetOpcode::G_FDIV:
-      LC = RTLIB::DIV_F32;
-      FastLC = RTLIB::Z80_DIV_F32_FAST;
-      break;
-    default:
-      llvm_unreachable("unexpected opcode");
-    }
-    if (hasAllFastFlags(MI, MIRBuilder) && hasLibcall(MIRBuilder, FastLC))
-      LC = FastLC;
-
-    auto Status = Helper.createLibcall(LC, {Dst, F32Ty, 0},
-                                       {{LHS, F32Ty, 0}, {RHS, F32Ty, 1}},
-                                       LocObserver, &MI);
-    if (Status != LegalizerHelper::Legalized)
-      return false;
     MI.eraseFromParent();
     return true;
   }

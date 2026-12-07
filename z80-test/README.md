@@ -58,7 +58,6 @@ optimization level with the variants below, all of them with
 | `omit-fp` | `-fomit-frame-pointer` (Z80 only) |
 | `no-static-frames` | `-mllvm -z80-static-frames=false` (`-O1` and above) |
 | `inline-rt` | `-Xclang -target-feature -Xclang +inline-i16-runtime` |
-| `fast-math` | `-ffast-math` (only the f32 tests in `e2e/c`) |
 | `verify` | `-mllvm -verify-machineinstrs` |
 
 ## z80-run

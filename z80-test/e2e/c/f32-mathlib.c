@@ -1,7 +1,5 @@
 // RUN: %cc %s -o %t
 // RUN: %run --expect-result=0x0FFF %t
-// RUN: %cc -ffast-math %s -o %t.fast
-// RUN: %run --expect-result=0x0FFF %t.fast
 
 /* f32 math library functions truncf, floorf, ceilf, roundf, rintf, fminf,
    fmaxf, fmodf and lroundf. */

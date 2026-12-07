@@ -49,7 +49,7 @@ If you would like support for a specific target, feel free to comment
   <sup><a href="#integer-arithmetic">†2</a></sup>
 - Half- and single-precision floating-point arithmetic **following the IEEE 754
   standard.**
-  <sup><a href="#float-arithmetic">†3</a></sup><sup><a href="#fast-math">†4</a></sup>
+  <sup><a href="#float-arithmetic">†3</a></sup>
 - Calling conventions compatible with SDCC / Z88DK
 - Dual toolchain support:
   - **ELF path** (default): integrated assembler + `ld.lld` linker
@@ -237,13 +237,7 @@ LLVM-Z80 stands on the shoulders of the following projects.
 - <sup><a id="integer-arithmetic" href="#integer-arithmetic">†2</a></sup>Primary
   support for i8, i16, i32, and i64; experimental support for i128.
 - <sup><a id="float-arithmetic" href="#float-arithmetic">†3</a></sup>Primary
-  support for f32, experimental support for f16, and planned support for f64.
-- <sup><a id="fast-math" href="#fast-math">†4</a></sup>The `-ffast-math` flag
-  allows you to disable strict IEEE 754 compliance. While this improves code
-  efficiency, it may cause floating-point operations to behave unexpectedly in
-  certain edge cases.
-
-
+  support for f32; experimental support for f16.
 
 ## Thanks to
 

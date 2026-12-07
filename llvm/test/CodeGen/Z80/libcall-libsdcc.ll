@@ -61,13 +61,6 @@ define float @fadd(float %a, float %b) {
   ret float %r
 }
 
-; CHECK-LABEL: _fastadd:
-; CHECK: call ___fsadd
-define float @fastadd(float %a, float %b) {
-  %r = fadd nnan ninf nsz float %a, %b
-  ret float %r
-}
-
 ; SDCC's comparisons return a boolean: a > b is b < a, a >= b is !(a < b).
 ; CHECK-LABEL: _flt:
 ; CHECK: call ___fslt

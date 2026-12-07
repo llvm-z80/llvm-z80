@@ -1,29 +1,7 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
 	.area _CODE
-	.globl ___subsf3_fast
-	.globl ___addsf3_fast
 	.globl ___subsf3
 	.globl ___addsf3
-
-;===------------------------------------------------------------------------===;
-; ___subsf3_fast - Fast-math float subtraction (no NaN checks)
-;===------------------------------------------------------------------------===;
-
-___subsf3_fast:
-	ldhl	sp, #5
-	ld	a, (hl)
-	xor	#0x80
-	ld	(hl), a
-	; Fall through to ___addsf3_fast
-
-;===------------------------------------------------------------------------===;
-; ___addsf3_fast - Fast-math float addition (no NaN checks)
-;===------------------------------------------------------------------------===;
-___addsf3_fast:
-	push	de
-	push	bc
-	add	sp, #-9
-	jp	__sm_add_unpack_a
 
 ;===------------------------------------------------------------------------===;
 ; ___subsf3 - Float subtraction
@@ -108,7 +86,6 @@ __sm_add_nan_a_no:
 	or	a
 	jp	nz, __sm_add_nan_yes
 __sm_add_nan_b_no:
-__sm_add_unpack_a:
 
 	; --- Unpack a ---
 	; exp_a = a_D[6:0]<<1 | a_E[7]

@@ -1,44 +1,7 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
 	.area _CODE
-	.globl ___addsf3_fast
-	.globl ___subsf3_fast
 	.globl ___subsf3
 	.globl ___addsf3
-
-;===------------------------------------------------------------------------===;
-; ___subsf3_fast - Fast-math float subtraction (no NaN checks)
-;
-; Same as ___subsf3 but skips NaN detection by jumping directly to
-; ___addsf3_fast after flipping b's sign bit.
-;===------------------------------------------------------------------------===;
-___subsf3_fast:
-	push	hl
-	ld	hl, #7
-	add	hl, sp
-	ld	a, (hl)
-	xor	#0x80
-	ld	(hl), a
-	pop	hl
-	; Fall through to ___addsf3_fast
-
-;===------------------------------------------------------------------------===;
-; ___addsf3_fast - Fast-math float addition (no NaN checks)
-;
-; Same as ___addsf3 but skips NaN detection at entry.
-; Inf/zero handling is still present (after unpack).
-;===------------------------------------------------------------------------===;
-___addsf3_fast:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
-	ld	hl, #-13
-	add	hl, sp
-	ld	sp, hl
-	jp	__add_unpack_a
 
 ;===------------------------------------------------------------------------===;
 ; ___subsf3 - Float subtraction
@@ -122,7 +85,6 @@ __add_nan_a_no:
 	or	4(ix)
 	jp	nz, __add_ret_nan
 __add_nan_b_no:
-__add_unpack_a:
 
 	; --- Unpack a ---
 	ld	a, -1(ix)
