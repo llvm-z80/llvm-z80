@@ -74,8 +74,8 @@ define i8 @test_scmp(i16 %a, i16 %b) {
 ; Test: three-way unsigned comparison
 define i8 @test_ucmp(i16 %a, i16 %b) {
 ; CHECK-LABEL: _test_ucmp:
-; CHECK:       sub e
-; CHECK:       sbc a,d
+; CHECK:       sbc hl,de
+; CHECK:       sub b
 ; CHECK:       ret
   %r = call i8 @llvm.ucmp.i8.i16(i16 %a, i16 %b)
   ret i8 %r

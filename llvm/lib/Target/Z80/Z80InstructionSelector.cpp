@@ -752,26 +752,36 @@ bool Z80InstructionSelector::emitFusedCompareAndBranch(
     JumpOpc = Z80::JP_NZ_nn;
     break;
   case CmpInst::ICMP_ULT:
-  case CmpInst::ICMP_SLT:
     JumpOpc = Z80::JP_C_nn;
     break;
   case CmpInst::ICMP_UGE:
-  case CmpInst::ICMP_SGE:
     JumpOpc = Z80::JP_NC_nn;
     break;
   default:
     return false;
   }
 
-  bool IsSigned = ICmpInst::isSigned(Pred);
-
   if (LHSTy.getSizeInBits() <= 8) {
+    std::optional<int64_t> C = getIConstantVRegSExtVal(RHS, MRI);
     if (Pred == CmpInst::ICMP_EQ || Pred == CmpInst::ICMP_NE) {
       if (!emitEqualityTest(MBB, MI, DL, LHS, RHS, /*FlagsOnly=*/true, MRI))
         return false;
-    } else if (!IsSigned) {
+    } else if (C && (*C & 0xFF) == 0x80) {
+      // x >= 0x80 exactly when bit 7 of x is set.
+      // If x dies here, add a,a shifts bit 7 into the carry.
+      // Otherwise bit 7,r tests it and leaves x unchanged.
+      if (!RBI.constrainGenericRegister(LHS, Z80::GR8RegClass, MRI))
+        return false;
+      bool Negative = Pred == CmpInst::ICMP_UGE;
+      if (MRI.hasOneNonDBGUse(LHS)) {
+        buildAccOp(MBB, MI, DL, Z80::ADD_Ac_Ac, Register(), LHS, MRI);
+        JumpOpc = Negative ? Z80::JP_C_nn : Z80::JP_NC_nn;
+      } else {
+        BuildMI(MBB, MI, DL, TII.get(Z80::BIT_b_r)).addImm(7).addReg(LHS);
+        JumpOpc = Negative ? Z80::JP_NZ_nn : Z80::JP_Z_nn;
+      }
+    } else {
       // CP sets the carry when A is below its operand.
-      std::optional<int64_t> C = getIConstantVRegSExtVal(RHS, MRI);
       if (!RBI.constrainGenericRegister(LHS, Z80::GR8RegClass, MRI) ||
           (!C && !RBI.constrainGenericRegister(RHS, Z80::GR8RegClass, MRI)))
         return false;
@@ -780,31 +790,11 @@ bool Z80InstructionSelector::emitFusedCompareAndBranch(
             .addImm(*C & 0xFF);
       else
         buildAccOp(MBB, MI, DL, Z80::CP_Ac_r, Register(), LHS, MRI).addReg(RHS);
-    } else {
-      // The legalizer leaves a signed order only as x < 0 or x >= 0, which
-      // asks for the sign bit alone. A value that dies here is shifted out of
-      // A, a byte shorter when it is there already; one still needed is read
-      // in place by BIT, which leaves A alone.
-      std::optional<int64_t> RC = getIConstantVRegSExtVal(RHS, MRI);
-      if (!RC || *RC != 0 ||
-          !RBI.constrainGenericRegister(LHS, Z80::GR8RegClass, MRI))
-        return false;
-      bool Negative = Pred == CmpInst::ICMP_SLT;
-      if (MRI.hasOneNonDBGUse(LHS)) {
-        buildAccOp(MBB, MI, DL, Z80::ADD_Ac_Ac, Register(), LHS, MRI);
-        JumpOpc = Negative ? Z80::JP_C_nn : Z80::JP_NC_nn;
-      } else {
-        BuildMI(MBB, MI, DL, TII.get(Z80::BIT_b_r)).addImm(7).addReg(LHS);
-        JumpOpc = Negative ? Z80::JP_NZ_nn : Z80::JP_Z_nn;
-      }
     }
   } else if (LHSTy.getSizeInBits() <= 16) {
     if (Pred == CmpInst::ICMP_EQ || Pred == CmpInst::ICMP_NE) {
       if (!emitEqualityTest(MBB, MI, DL, LHS, RHS, /*FlagsOnly=*/true, MRI))
         return false;
-    } else if (IsSigned) {
-      // The legalizer leaves no signed order on pairs.
-      return false;
     } else {
       // Unsigned ULT/UGE: the carry decides.
       if (!emitOrderChain(MBB, MI, DL, LHS, RHS, MRI))
@@ -1929,32 +1919,28 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
       // UGT and ULE are ULT and UGE with the operands swapped.
       case CmpInst::ICMP_ULT:
-      case CmpInst::ICMP_UGE:
+      case CmpInst::ICMP_UGE: {
+        // x >= 0x80 exactly when bit 7 of x is set.
+        std::optional<int64_t> RC = getConst8(RHS);
+        if (RC && (*RC & 0xFF) == 0x80) {
+          const DebugLoc &DL = MI.getDebugLoc();
+          Register Sign = Pred == CmpInst::ICMP_ULT
+                              ? emitAccUnary(MBB, MI, DL, Z80::CPL_Ac, LHS, MRI)
+                              : LHS;
+          Bool = emitLshrByte(MBB, MI, DL, Sign, 7, MRI);
+          break;
+        }
         emitCP(LHS, RHS);
         Bool = emitBoolFromCarry(MBB, MI, MI.getDebugLoc(),
                                  Pred == CmpInst::ICMP_ULT, MRI);
         break;
+      }
       case CmpInst::ICMP_UGT:
       case CmpInst::ICMP_ULE:
         emitCP(RHS, LHS);
         Bool = emitBoolFromCarry(MBB, MI, MI.getDebugLoc(),
                                  Pred == CmpInst::ICMP_UGT, MRI);
         break;
-
-      case CmpInst::ICMP_SLT:
-      case CmpInst::ICMP_SGE: {
-        // The legalizer leaves a signed order only as x < 0 or x >= 0: the sign
-        // bit, rotated down to bit 0.
-        std::optional<int64_t> RC = getConst8(RHS);
-        if (!RC || *RC != 0)
-          return false;
-        const DebugLoc &DL = MI.getDebugLoc();
-        Register Sign = Pred == CmpInst::ICMP_SGE
-                            ? emitAccUnary(MBB, MI, DL, Z80::CPL_Ac, LHS, MRI)
-                            : LHS;
-        Bool = emitLshrByte(MBB, MI, DL, Sign, 7, MRI);
-        break;
-      }
 
       default:
         return false;

@@ -18,11 +18,11 @@
 #include "Z80ISelLowering.h"
 #include "Z80InlineAsmLowering.h"
 #include "Z80InstrInfo.h"
-#include "Z80LegalizerInfo.h"
 #include "Z80RegisterBankInfo.h"
 #include "Z80RegisterInfo.h"
 #include "llvm/CodeGen/GlobalISel/CallLowering.h"
 #include "llvm/CodeGen/GlobalISel/InstructionSelector.h"
+#include "llvm/CodeGen/GlobalISel/LegalizerInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 
 #define GET_SUBTARGETINFO_HEADER
@@ -55,7 +55,9 @@ public:
     return CallLoweringInfo.get();
   }
 
-  const LegalizerInfo *getLegalizerInfo() const override { return &Legalizer; }
+  const LegalizerInfo *getLegalizerInfo() const override {
+    return Legalizer.get();
+  }
 
   const RegisterBankInfo *getRegBankInfo() const override {
     return &RegBankInfo;
@@ -97,7 +99,7 @@ private:
   Z80FrameLowering FrameLowering;
   Z80TargetLowering TLInfo;
   std::unique_ptr<CallLowering> CallLoweringInfo;
-  Z80LegalizerInfo Legalizer;
+  std::unique_ptr<LegalizerInfo> Legalizer;
   Z80RegisterBankInfo RegBankInfo;
   std::unique_ptr<InstructionSelector> InstSelector;
   Z80InlineAsmLowering InlineAsmLoweringInfo;

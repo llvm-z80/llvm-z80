@@ -13,6 +13,7 @@
 
 #include "Z80.h"
 #include "Z80Subtarget.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/Combiner.h"
@@ -24,13 +25,19 @@
 #include "llvm/CodeGen/GlobalISel/Utils.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/Register.h"
+#include "llvm/CodeGen/TargetOpcodes.h"
 #include "llvm/CodeGen/TargetPassConfig.h"
+#include "llvm/CodeGenTypes/LowLevelType.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <cassert>
 #include <cstdint>
+#include <optional>
 
 #define GET_GICOMBINER_DEPS
 #include "Z80GenPostLegalizeGICombiner.inc"
@@ -52,6 +59,55 @@ static void applyFoldGlobalOffset(MachineInstr &MI, const MachineOperand &GVOp,
   auto GV = B.buildGlobalValue(MI.getOperand(0), GVOp.getGlobal());
   GV->getOperand(1).setOffset(Offset);
   MI.eraseFromParent();
+}
+
+// icmp ugt, x, c -> icmp uge, x, c + 1
+// icmp ule, x, c -> icmp ult, x, c + 1
+static bool matchAdjustICmpImm(MachineInstr &MI, MachineRegisterInfo &MRI,
+                               BuildFnTy &MatchInfo) {
+  bool IsICmp = MI.getOpcode() == TargetOpcode::G_ICMP;
+  auto Pred = static_cast<CmpInst::Predicate>(
+      IsICmp ? MI.getOperand(1).getPredicate() : MI.getOperand(1).getImm());
+  if (Pred != CmpInst::ICMP_UGT && Pred != CmpInst::ICMP_ULE)
+    return false;
+
+  // G_Z80_ICMP32/64 take the parts of both sides, low part first.
+  unsigned NumParts = (MI.getNumOperands() - 2) / 2;
+  unsigned RHSIdx = 2 + NumParts;
+  LLT PartTy = MRI.getType(MI.getOperand(RHSIdx).getReg());
+  if (!PartTy.isScalar())
+    return false;
+  APInt C;
+  for (unsigned I = 0; I != NumParts; ++I) {
+    std::optional<APInt> Part =
+        getIConstantVRegVal(MI.getOperand(RHSIdx + I).getReg(), MRI);
+    if (!Part)
+      return false;
+    C = I ? Part->concat(C) : *Part;
+  }
+  if (C.isMaxValue())
+    return false;
+
+  MatchInfo = [=, &MI](MachineIRBuilder &B) {
+    APInt NewC = C + 1;
+    unsigned PartBits = PartTy.getSizeInBits();
+    SmallVector<Register, 4> RHS;
+    for (unsigned I = 0; I != NumParts; ++I)
+      RHS.push_back(
+          B.buildConstant(PartTy, NewC.extractBits(PartBits, I * PartBits))
+              .getReg(0));
+    CmpInst::Predicate NewPred = ICmpInst::getFlippedStrictnessPredicate(Pred);
+    auto NewMI = B.buildInstr(MI.getOpcode()).addDef(MI.getOperand(0).getReg());
+    if (IsICmp)
+      NewMI.addPredicate(NewPred);
+    else
+      NewMI.addImm(NewPred);
+    for (unsigned I = 0; I != NumParts; ++I)
+      NewMI.addUse(MI.getOperand(2 + I).getReg());
+    for (Register R : RHS)
+      NewMI.addUse(R);
+  };
+  return true;
 }
 
 namespace {

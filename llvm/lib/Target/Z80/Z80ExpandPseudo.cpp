@@ -150,6 +150,7 @@ bool Z80ExpandPseudo::runOnMachineFunction(MachineFunction &MF) {
         MI = MBB.end();
         break;
       case Z80::LDIR_GUARDED:
+      case Z80::LDDR_GUARDED:
         Modified |= expandGuardedBlockMove(MBB, Inst, TII);
         MI = MBB.end();
         break;
@@ -601,6 +602,7 @@ bool Z80ExpandPseudo::expandGuardedBlockMove(MachineBasicBlock &MBB,
                                              MachineInstr &MI,
                                              const Z80InstrInfo &TII) {
   // LDIR_GUARDED:  LD A,B; OR C; JR Z,.done; LDIR; .done:
+  // LDDR_GUARDED:  LD A,B; OR C; JR Z,.done; LDDR; .done:
   //
   // LDIR decrements BC before testing it for zero, so a zero length would copy
   // 65536 bytes.  The guard costs four bytes and is only emitted for lengths
@@ -623,7 +625,8 @@ bool Z80ExpandPseudo::expandGuardedBlockMove(MachineBasicBlock &MBB,
   MBB.addSuccessor(TailMBB);
   MBB.addSuccessor(MoveMBB);
 
-  BuildMI(MoveMBB, DL, TII.get(Z80::LDIR));
+  BuildMI(MoveMBB, DL,
+          TII.get(MI.getOpcode() == Z80::LDDR_GUARDED ? Z80::LDDR : Z80::LDIR));
   MoveMBB->addSuccessor(TailMBB);
 
   MI.eraseFromParent();

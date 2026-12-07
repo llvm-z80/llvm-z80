@@ -122,6 +122,22 @@ define void @test_memmove_known_direction_runtime_size(i16 %n) {
   ret void
 }
 
+; A backward direction with a runtime length uses LDDR behind the same guard.
+define void @test_memmove_backward_runtime_size(i16 %n) {
+; CHECK-LABEL: _test_memmove_backward_runtime_size:
+; SM83-LABEL: _test_memmove_backward_runtime_size:
+; SM83:       call ___z80_memmove_builtin
+; CHECK:       ld a,b
+; CHECK-NEXT:  or c
+; CHECK-NEXT:  ret z
+; CHECK:       lddr
+; CHECK:       ret
+  %dst = getelementptr i8, ptr @memmove_buf, i16 24
+  %src = getelementptr i8, ptr @memmove_buf, i16 8
+  call void @llvm.memmove.p0.p0.i16(ptr %dst, ptr %src, i16 %n, i1 false)
+  ret void
+}
+
 ; Zero-size memmove must be removed before direction lowering.
 define void @test_memmove_zero(ptr %dst, ptr %src) {
 ; CHECK-LABEL: _test_memmove_zero:

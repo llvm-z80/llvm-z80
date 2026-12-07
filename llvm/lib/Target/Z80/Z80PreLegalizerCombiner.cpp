@@ -13,6 +13,7 @@
 
 #include "Z80.h"
 #include "Z80Subtarget.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/CodeGen/GlobalISel/CSEInfo.h"
 #include "llvm/CodeGen/GlobalISel/Combiner.h"
 #include "llvm/CodeGen/GlobalISel/CombinerHelper.h"
@@ -24,11 +25,14 @@
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetPassConfig.h"
 #include "llvm/CodeGenTypes/LowLevelType.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
+#include <cstdint>
 
 #define GET_GICOMBINER_DEPS
 #include "Z80GenPreLegalizeGICombiner.inc"
@@ -65,6 +69,40 @@ static bool matchNarrowSmallMul(MachineInstr &MI,
   return VT.getKnownBits(MI.getOperand(1).getReg()).countMaxActiveBits() +
              VT.getKnownBits(MI.getOperand(2).getReg()).countMaxActiveBits() <=
          16;
+}
+
+// Expand the 16-bit G_MUL \p MI by a constant into shifts and adds.
+// Return false when the expansion is too long.
+static bool matchMulByConstant(MachineInstr &MI, MachineRegisterInfo &MRI,
+                               BuildFnTy &MatchInfo) {
+  auto C = getIConstantVRegValWithLookThrough(MI.getOperand(2).getReg(), MRI);
+  if (!C)
+    return false;
+  uint64_t K = C->Value.getZExtValue();
+  // A shift per bit below the top set bit and an add per further set bit.
+  if (K <= 1 || Log2_64(K) + llvm::popcount(K) - 1 > 12)
+    return false;
+
+  Register Dst = MI.getOperand(0).getReg();
+  Register X = MI.getOperand(1).getReg();
+  MatchInfo = [=](MachineIRBuilder &B) {
+    LLT S8 = LLT::scalar(8);
+    LLT S16 = LLT::scalar(16);
+    // x * 10 -> ((x << 2) + x) << 1, from the top bit down
+    Register Acc = X;
+    unsigned Shift = 0;
+    for (unsigned Bit = Log2_64(K); Bit-- > 0;) {
+      ++Shift;
+      if (!((K >> Bit) & 1))
+        continue;
+      auto Shl = B.buildShl(S16, Acc, B.buildConstant(S8, Shift));
+      Acc = B.buildAdd(Bit ? DstOp(S16) : DstOp(Dst), Shl, X).getReg(0);
+      Shift = 0;
+    }
+    if (Shift)
+      B.buildShl(Dst, Acc, B.buildConstant(S8, Shift));
+  };
+  return true;
 }
 
 namespace {

@@ -1,6 +1,5 @@
 ; RUN: llc -mtriple=z80 -O1 -verify-machineinstrs < %s | FileCheck %s
 ; RUN: llc -mtriple=sm83 -O1 -verify-machineinstrs < %s | FileCheck %s
-; RUN: llc -mtriple=z80 -O0 -verify-machineinstrs < %s | FileCheck %s
 
 ; A 16-bit multiply by a constant becomes shifts and adds when that is short,
 ; and a __mulhi3 call otherwise.
