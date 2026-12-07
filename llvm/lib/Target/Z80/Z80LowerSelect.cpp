@@ -1,54 +1,50 @@
-//===-- Z80LowerSelect.cpp - Z80 Select Lowering --------------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-/// \file Lower G_SELECT to a triangle control-flow pattern.
 ///
-/// Z80 has no conditional move instruction, so G_SELECT must be expanded to
-/// branches.  We create the following pattern:
+/// \file
+/// Lowers each G_SELECT to a branch and a G_PHI, since Z80 targets have no
+/// conditional move.
 ///
-///   HeadMBB:
-///     ...
-///     G_BRCOND %cond, SinkMBB       ; if true, skip to SinkMBB
+///   HeadMBB:  G_BRCOND %cond, SinkMBB
+///   FalseMBB: G_BR SinkMBB
+///   SinkMBB:  %r = G_PHI [%t, HeadMBB], [%f, FalseMBB]
 ///
-///   FalseMBB:                        ; fallthrough
-///     G_BR SinkMBB
+/// A compare that feeds a G_BRCOND in SinkMBB moves next to that G_BRCOND,
+/// so that instruction selection can fuse the compare and the jump.
 ///
-///   SinkMBB:
-///     %result = G_PHI [%true, HeadMBB], [%false, FalseMBB]
-///     ...
+/// Based on MOSLowerSelect from LLVM-MOS.
 ///
-/// This runs before RegBankSelect so that PHI nodes are visible to register
-/// allocation, enabling better live range decisions.
-///
-/// After expansion, comparison instructions that ended up in SinkMBB (from
-/// code originally after the G_SELECT) are moved adjacent to their G_BRCOND
-/// users, enabling compare+branch fusion in instruction selection.
-///
-/// Based on MOSLowerSelect from LLVM-MOS.  Simplified from a diamond to a
-/// triangle pattern and extended with compare sinking for branch fusion.
-//
 //===----------------------------------------------------------------------===//
-
-#include "Z80LowerSelect.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
 #include "Z80.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/GlobalISel/GenericMachineInstrs.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
+#include "llvm/CodeGen/MachineBasicBlock.h"
+#include "llvm/CodeGen/MachineFunction.h"
+#include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/CodeGen/Register.h"
+#include "llvm/CodeGen/TargetOpcodes.h"
+#include "llvm/Pass.h"
+#include "llvm/Support/Casting.h"
+#include "llvm/Support/Debug.h"
+#include <iterator>
+
+using namespace llvm;
 
 #define DEBUG_TYPE "z80-lower-select"
 
 STATISTIC(NumSelectsLowered,
           "Number of G_SELECT instructions lowered to branches");
-
-using namespace llvm;
 
 namespace {
 
@@ -56,68 +52,51 @@ class Z80LowerSelect : public MachineFunctionPass {
 public:
   static char ID;
 
-  Z80LowerSelect() : MachineFunctionPass(ID) {
-    llvm::initializeZ80LowerSelectPass(*PassRegistry::getPassRegistry());
-  }
+  Z80LowerSelect() : MachineFunctionPass(ID) {}
 
+protected:
   MachineFunctionProperties getRequiredProperties() const override {
-    return MachineFunctionProperties()
-        .set(MachineFunctionProperties::Property::IsSSA)
-        .set(MachineFunctionProperties::Property::Legalized);
+    return MachineFunctionProperties().setIsSSA().setLegalized();
   }
 
   MachineFunctionProperties getClearedProperties() const override {
-    return MachineFunctionProperties().set(
-        MachineFunctionProperties::Property::NoPHIs);
+    return MachineFunctionProperties().setNoPHIs();
   }
 
   bool runOnMachineFunction(MachineFunction &MF) override;
 
 private:
-  MachineFunction::reverse_iterator lowerSelect(GSelect &MI);
-  void sinkComparesForBranchFusion(MachineBasicBlock &SinkMBB);
-
-  static bool isCompare(unsigned Opc) {
-    return Opc == TargetOpcode::G_ICMP || Opc == Z80::G_Z80_ICMP32 ||
-           Opc == Z80::G_Z80_ICMP64;
-  }
+  void lowerSelect(GSelect &MI);
 };
+} // end anonymous namespace
 
 bool Z80LowerSelect::runOnMachineFunction(MachineFunction &MF) {
   LLVM_DEBUG(dbgs() << "\n\nHandling G_SELECTs in: " << MF.getName() << "\n\n");
 
-  bool Changed = false;
-  for (auto I = MF.rbegin(), E = MF.rend(); I != E; ++I) {
-    for (MachineInstr &MBBI : mbb_reverse(*I)) {
-      if (auto *S = dyn_cast<GSelect>(&MBBI)) {
-        LLVM_DEBUG(dbgs() << "Lowering: " << *S);
-        ++NumSelectsLowered;
-        Changed = true;
-        I = lowerSelect(*S);
-        break;
-      }
-    }
+  SmallVector<GSelect *> Selects;
+  for (MachineBasicBlock &MBB : reverse(MF))
+    for (MachineInstr &MI : reverse(MBB))
+      if (auto *S = dyn_cast<GSelect>(&MI))
+        Selects.push_back(S);
+
+  for (GSelect *S : Selects) {
+    LLVM_DEBUG(dbgs() << "Lowering: " << *S);
+    lowerSelect(*S);
   }
-  return Changed;
+  NumSelectsLowered += Selects.size();
+  return !Selects.empty();
 }
 
-MachineFunction::reverse_iterator Z80LowerSelect::lowerSelect(GSelect &MI) {
-  Register Dst = MI.getOperand(0).getReg();
-  Register Cond = MI.getCondReg();
-  Register TrueValue = MI.getTrueReg();
-  Register FalseValue = MI.getFalseReg();
-
+void Z80LowerSelect::lowerSelect(GSelect &MI) {
   MachineIRBuilder Builder(MI);
   MachineBasicBlock &HeadMBB = Builder.getMBB();
   MachineFunction &MF = Builder.getMF();
-  const BasicBlock *LLVM_BB = HeadMBB.getBasicBlock();
   MachineFunction::iterator InsertPt = std::next(HeadMBB.getIterator());
 
-  // Create the triangle pattern:
-  //   HeadMBB → (cond true) → SinkMBB
-  //           → (fallthrough) → FalseMBB → SinkMBB
-  MachineBasicBlock *FalseMBB = MF.CreateMachineBasicBlock(LLVM_BB);
-  MachineBasicBlock *SinkMBB = MF.CreateMachineBasicBlock(LLVM_BB);
+  MachineBasicBlock *FalseMBB =
+      MF.CreateMachineBasicBlock(HeadMBB.getBasicBlock());
+  MachineBasicBlock *SinkMBB =
+      MF.CreateMachineBasicBlock(HeadMBB.getBasicBlock());
   MF.insert(InsertPt, FalseMBB);
   MF.insert(InsertPt, SinkMBB);
 
@@ -129,7 +108,7 @@ MachineFunction::reverse_iterator Z80LowerSelect::lowerSelect(GSelect &MI) {
   // HeadMBB: branch to SinkMBB if true, fallthrough to FalseMBB.
   HeadMBB.addSuccessor(SinkMBB);
   HeadMBB.addSuccessor(FalseMBB);
-  Builder.buildBrCond(Cond, *SinkMBB);
+  Builder.buildBrCond(MI.getCondReg(), *SinkMBB);
   Builder.buildBr(*FalseMBB);
 
   // FalseMBB: unconditional branch to SinkMBB.
@@ -140,62 +119,47 @@ MachineFunction::reverse_iterator Z80LowerSelect::lowerSelect(GSelect &MI) {
   // SinkMBB: PHI selects the result.
   Builder.setInsertPt(*SinkMBB, SinkMBB->begin());
   Builder.buildInstr(TargetOpcode::G_PHI)
-      .addDef(Dst)
-      .addUse(TrueValue)
+      .addDef(MI.getReg(0))
+      .addUse(MI.getTrueReg())
       .addMBB(&HeadMBB)
-      .addUse(FalseValue)
+      .addUse(MI.getFalseReg())
       .addMBB(FalseMBB);
 
   MI.eraseFromParent();
 
-  sinkComparesForBranchFusion(*SinkMBB);
+  MachineBasicBlock::iterator Br = SinkMBB->getFirstTerminator();
+  if (Br == SinkMBB->end() || Br->getOpcode() != TargetOpcode::G_BRCOND)
+    return;
 
-  return MachineFunction::reverse_iterator(*SinkMBB);
-}
+  MachineRegisterInfo &MRI = MF.getRegInfo();
+  Register CondReg = Br->getOperand(0).getReg();
+  MachineInstr *CondDef = MRI.getVRegDef(CondReg);
+  if (!CondDef || !MRI.hasOneNonDBGUse(CondReg))
+    return;
 
-/// Move comparison instructions to be adjacent to their G_BRCOND users in
-/// SinkMBB.  After G_SELECT expansion, a G_BRCOND that was originally after the
-/// G_SELECT ends up in SinkMBB, but its G_ICMP condition may remain in HeadMBB.
-/// Moving it enables the instruction selector to fuse CMP + JP_cc.
-void Z80LowerSelect::sinkComparesForBranchFusion(MachineBasicBlock &SinkMBB) {
-  MachineRegisterInfo &MRI = SinkMBB.getParent()->getRegInfo();
-
-  for (MachineInstr &MI : SinkMBB) {
-    if (MI.getOpcode() != TargetOpcode::G_BRCOND)
-      continue;
-
-    Register CondReg = MI.getOperand(0).getReg();
-    MachineInstr *CondDef = MRI.getVRegDef(CondReg);
-    if (!CondDef || !MRI.hasOneNonDBGUse(CondReg))
-      continue;
-
-    // Look through G_FREEZE (semantically a no-op for codegen).
-    MachineInstr *CmpDef = CondDef;
-    if (CondDef->getOpcode() == TargetOpcode::G_FREEZE) {
-      Register SrcReg = CondDef->getOperand(1).getReg();
-      MachineInstr *SrcDef = MRI.getVRegDef(SrcReg);
-      if (!SrcDef || !MRI.hasOneNonDBGUse(SrcReg))
-        continue;
-      CmpDef = SrcDef;
-    }
-
-    if (!isCompare(CmpDef->getOpcode()) || CmpDef->getParent() == &SinkMBB)
-      continue;
-
-    // Move the comparison (and G_FREEZE if present) directly before G_BRCOND.
-    CmpDef->moveBefore(&MI);
-    if (CondDef != CmpDef && CondDef->getParent() != &SinkMBB)
-      CondDef->moveBefore(&MI);
+  // Look through G_FREEZE (semantically a no-op for codegen).
+  MachineInstr *CmpDef = CondDef;
+  if (CondDef->getOpcode() == TargetOpcode::G_FREEZE) {
+    Register SrcReg = CondDef->getOperand(1).getReg();
+    CmpDef = MRI.getVRegDef(SrcReg);
+    if (!CmpDef || !MRI.hasOneNonDBGUse(SrcReg))
+      return;
   }
-}
 
-} // namespace
+  unsigned Opc = CmpDef->getOpcode();
+  if ((Opc != TargetOpcode::G_ICMP && Opc != Z80::G_Z80_ICMP32 &&
+       Opc != Z80::G_Z80_ICMP64) ||
+      CmpDef->getParent() == SinkMBB)
+    return;
+
+  // Move the comparison (and G_FREEZE if present) directly before G_BRCOND.
+  if (CondDef != CmpDef && CondDef->getParent() != SinkMBB)
+    CondDef->moveBefore(&*Br);
+  CmpDef->moveBefore(CondDef == CmpDef ? &*Br : CondDef);
+}
 
 char Z80LowerSelect::ID = 0;
 
-INITIALIZE_PASS(Z80LowerSelect, DEBUG_TYPE,
-                "Lower Z80 Select pseudo-instruction", false, false)
+INITIALIZE_PASS(Z80LowerSelect, DEBUG_TYPE, "Z80 Select Lowering", false, false)
 
-MachineFunctionPass *llvm::createZ80LowerSelectPass() {
-  return new Z80LowerSelect();
-}
+FunctionPass *llvm::createZ80LowerSelectPass() { return new Z80LowerSelect(); }
