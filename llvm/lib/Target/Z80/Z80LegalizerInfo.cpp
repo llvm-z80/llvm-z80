@@ -27,7 +27,6 @@
 #include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetOpcodes.h"
 #include "llvm/CodeGenTypes/LowLevelType.h"
-#include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/InstrTypes.h"
@@ -53,184 +52,6 @@ constexpr LLT S32 = LLT::scalar(32);
 constexpr LLT S64 = LLT::scalar(64);
 constexpr LLT S128 = LLT::scalar(128);
 constexpr LLT P0 = LLT::pointer(0, 16);
-
-static bool hasLibcall(MachineIRBuilder &B, RTLIB::Libcall LC) {
-  return B.getMF().getSubtarget().getTargetLowering()->getLibcallImpl(LC) !=
-         RTLIB::Unsupported;
-}
-
-namespace {
-// A comparison libcall and the test of the libcall result against zero.
-struct FCmpLibcall {
-  RTLIB::Libcall LC;
-  CmpInst::Predicate Test;
-  bool Swap = false;
-  bool Boolean = false;
-};
-} // namespace
-
-// The boolean comparison for ordered predicate \p P. For ONE this is UNE_F32.
-// UNE_F32 is also true on NaN. legalizeFCmp clears NaN with __unordsf2.
-static RTLIB::Libcall booleanFCmpLibcall(CmpInst::Predicate P) {
-  switch (P) {
-  case CmpInst::FCMP_OEQ:
-    return RTLIB::OEQ_F32;
-  case CmpInst::FCMP_ONE:
-    return RTLIB::UNE_F32;
-  case CmpInst::FCMP_OLT:
-    return RTLIB::OLT_F32;
-  case CmpInst::FCMP_OLE:
-    return RTLIB::OLE_F32;
-  case CmpInst::FCMP_OGT:
-    return RTLIB::OGT_F32;
-  case CmpInst::FCMP_OGE:
-    return RTLIB::OGE_F32;
-  default:
-    return RTLIB::UNKNOWN_LIBCALL;
-  }
-}
-
-// The three-way comparison for ordered predicate \p P, and the signed test of
-// the comparison result.
-static FCmpLibcall threeWayFCmpLibcall(CmpInst::Predicate P) {
-  switch (P) {
-  case CmpInst::FCMP_OEQ:
-    return {RTLIB::FCMP3_PRED_OEQ_F32, CmpInst::ICMP_EQ};
-  case CmpInst::FCMP_ONE:
-    return {RTLIB::FCMP3_PRED_UNE_F32, CmpInst::ICMP_NE};
-  case CmpInst::FCMP_OLT:
-    return {RTLIB::FCMP3_PRED_OLT_F32, CmpInst::ICMP_SLT};
-  case CmpInst::FCMP_OLE:
-    return {RTLIB::FCMP3_PRED_OLE_F32, CmpInst::ICMP_SLE};
-  case CmpInst::FCMP_OGT:
-    return {RTLIB::FCMP3_PRED_OGT_F32, CmpInst::ICMP_SGT};
-  case CmpInst::FCMP_OGE:
-    return {RTLIB::FCMP3_PRED_OGE_F32, CmpInst::ICMP_SGE};
-  default:
-    return {RTLIB::UNKNOWN_LIBCALL, CmpInst::BAD_ICMP_PREDICATE};
-  }
-}
-
-// Pick the libcall for ordered predicate \p P, trying in order:
-//   1. A boolean comparison for P, then for P with the operands swapped.
-//   2. A three-way comparison.
-//   3. With \p NoNaNs, a boolean comparison for the inverse of P, with the
-//      result negated.
-static std::optional<FCmpLibcall>
-selectFCmpLibcall(MachineIRBuilder &B, CmpInst::Predicate P, bool NoNaNs) {
-  for (bool Swap : {false, true}) {
-    RTLIB::Libcall LC =
-        booleanFCmpLibcall(Swap ? CmpInst::getSwappedPredicate(P) : P);
-    if (hasLibcall(B, LC))
-      return FCmpLibcall{LC, CmpInst::ICMP_NE, Swap, /*Boolean=*/true};
-  }
-
-  FCmpLibcall ThreeWay = threeWayFCmpLibcall(P);
-  if (hasLibcall(B, ThreeWay.LC))
-    return ThreeWay;
-
-  if (NoNaNs) {
-    CmpInst::Predicate Inverse =
-        CmpInst::getOrderedPredicate(CmpInst::getInversePredicate(P));
-    for (bool Swap : {false, true}) {
-      RTLIB::Libcall LC = booleanFCmpLibcall(
-          Swap ? CmpInst::getSwappedPredicate(Inverse) : Inverse);
-      if (hasLibcall(B, LC))
-        return FCmpLibcall{LC, CmpInst::ICMP_EQ, Swap, /*Boolean=*/true};
-    }
-  }
-  return std::nullopt;
-}
-
-// Lower G_FCMP to a comparison libcall tested against zero. On NaN the
-// three-way libcalls return +1. __gtsf2 and __gesf2 return -1 instead.
-//   OEQ, OLT, OLE, OGT, OGE, UNE: the test is already right on NaN.
-//   ONE, UEQ, ULT, ULE, UGT, UGE: also call __unordsf2.
-// NoNaNs, under nnan or without __unordsf2, takes NaN to be absent.
-static bool legalizeFCmp(LegalizerHelper &Helper, MachineInstr &MI,
-                         LostDebugLocObserver &LocObserver) {
-  MachineIRBuilder &B = Helper.MIRBuilder;
-  MachineRegisterInfo &MRI = *B.getMRI();
-  auto Pred = static_cast<CmpInst::Predicate>(MI.getOperand(1).getPredicate());
-  Register Dst = MI.getOperand(0).getReg();
-  Register LHS = MI.getOperand(2).getReg();
-  Register RHS = MI.getOperand(3).getReg();
-  LLVMContext &Ctx = B.getMF().getFunction().getContext();
-  Type *F32Ty = Type::getFloatTy(Ctx);
-  Type *I16Ty = Type::getInt16Ty(Ctx);
-  LLT BoolTy = MRI.getType(Dst);
-
-  bool NoNaNs =
-      MI.getFlag(MachineInstr::FmNoNans) || !hasLibcall(B, RTLIB::UO_F32);
-
-  if (Pred == CmpInst::FCMP_ORD || Pred == CmpInst::FCMP_UNO) {
-    if (NoNaNs) {
-      B.buildConstant(Dst, Pred == CmpInst::FCMP_ORD ? 1 : 0);
-      MI.eraseFromParent();
-      return true;
-    }
-    Register UnordResult = MRI.createGenericVirtualRegister(S16);
-    if (Helper.createLibcall(RTLIB::UO_F32, {UnordResult, I16Ty, 0},
-                             {{LHS, F32Ty, 0}, {RHS, F32Ty, 1}}, LocObserver,
-                             &MI) != LegalizerHelper::Legalized)
-      return false;
-    auto Zero = B.buildConstant(S16, 0);
-    B.buildICmp(Pred == CmpInst::FCMP_ORD ? CmpInst::ICMP_EQ : CmpInst::ICMP_NE,
-                Dst, UnordResult, Zero);
-    MI.eraseFromParent();
-    return true;
-  }
-
-  bool IsUnordered = CmpInst::isUnordered(Pred);
-  bool IsONE = Pred == CmpInst::FCMP_ONE;
-  bool NeedsNaNCheck =
-      !NoNaNs && ((IsUnordered && Pred != CmpInst::FCMP_UNE) || IsONE);
-
-  std::optional<FCmpLibcall> Call =
-      selectFCmpLibcall(B, CmpInst::getOrderedPredicate(Pred), NoNaNs);
-  if (!Call)
-    return false;
-
-  // A boolean comparison returns a byte.
-  LLT ResultTy = Call->Boolean ? S8 : S16;
-  Register CmpResult = MRI.createGenericVirtualRegister(ResultTy);
-  Register CallLHS = Call->Swap ? RHS : LHS;
-  Register CallRHS = Call->Swap ? LHS : RHS;
-  if (Helper.createLibcall(
-          Call->LC,
-          {CmpResult, IntegerType::get(Ctx, ResultTy.getSizeInBits()), 0},
-          {{CallLHS, F32Ty, 0}, {CallRHS, F32Ty, 1}}, LocObserver,
-          &MI) != LegalizerHelper::Legalized)
-    return false;
-
-  if (!NeedsNaNCheck) {
-    auto Zero = B.buildConstant(ResultTy, 0);
-    B.buildICmp(Call->Test, Dst, CmpResult, Zero);
-  } else {
-    Register UnordResult = MRI.createGenericVirtualRegister(S16);
-    if (Helper.createLibcall(RTLIB::UO_F32, {UnordResult, I16Ty, 0},
-                             {{LHS, F32Ty, 0}, {RHS, F32Ty, 1}}, LocObserver,
-                             &MI) != LegalizerHelper::Legalized)
-      return false;
-
-    auto Zero = B.buildConstant(S16, 0);
-    auto CmpZero = Call->Boolean ? B.buildConstant(S8, 0) : Zero;
-    Register CmpBool = MRI.createGenericVirtualRegister(BoolTy);
-    B.buildICmp(Call->Test, CmpBool, CmpResult, CmpZero);
-
-    Register NaNBool = MRI.createGenericVirtualRegister(BoolTy);
-    if (IsONE) {
-      B.buildICmp(CmpInst::ICMP_EQ, NaNBool, UnordResult, Zero);
-      B.buildAnd(Dst, CmpBool, NaNBool);
-    } else {
-      B.buildICmp(CmpInst::ICMP_NE, NaNBool, UnordResult, Zero);
-      B.buildOr(Dst, CmpBool, NaNBool);
-    }
-  }
-
-  MI.eraseFromParent();
-  return true;
-}
 
 /// Rewrite the compare \p MI into a form the selector handles.
 /// Return false when \p MI is in such a form already.
@@ -331,6 +152,57 @@ static bool legalizeWideICmp(MachineIRBuilder &B, MachineInstr &MI) {
     NewCmp.addUse(R.getReg(I));
   MI.eraseFromParent();
   return true;
+}
+
+// Lower G_FCMP to a comparison libcall tested against zero.
+static bool legalizeFCmpSDCC(LegalizerHelper &Helper, MachineInstr &MI,
+                             LostDebugLocObserver &LocObserver) {
+  MachineIRBuilder &B = Helper.MIRBuilder;
+  auto &Cmp = cast<GFCmp>(MI);
+  Register Dst = Cmp.getReg(0);
+  Register LHS = Cmp.getLHSReg();
+  Register RHS = Cmp.getRHSReg();
+  CmpInst::Predicate Pred = Cmp.getCond();
+
+  if (Pred == CmpInst::FCMP_ORD || Pred == CmpInst::FCMP_UNO) {
+    B.buildConstant(Dst, Pred == CmpInst::FCMP_ORD ? 1 : 0);
+    MI.eraseFromParent();
+    return true;
+  }
+  Pred = CmpInst::getOrderedPredicate(Pred);
+  if (Pred == CmpInst::FCMP_ONE)
+    Pred = CmpInst::FCMP_UNE;
+
+  auto BuildLibcall = [&](RTLIB::Libcall LC, Register X, Register Y,
+                          CmpInst::Predicate ICmpPred) {
+    LLVMContext &Ctx = B.getContext();
+    Type *F32Ty = Type::getFloatTy(Ctx);
+    Register Result = B.getMRI()->createGenericVirtualRegister(S8);
+    if (Helper.createLibcall(LC, {Result, Type::getInt8Ty(Ctx), 0},
+                             {{X, F32Ty, 0}, {Y, F32Ty, 1}}, LocObserver,
+                             &MI) != LegalizerHelper::Legalized)
+      return false;
+    B.buildICmp(ICmpPred, Dst, Result, B.buildConstant(S8, 0));
+    MI.eraseFromParent();
+    return true;
+  };
+
+  switch (Pred) {
+  case CmpInst::FCMP_OEQ:
+    return BuildLibcall(RTLIB::OEQ_F32, LHS, RHS, CmpInst::ICMP_NE);
+  case CmpInst::FCMP_UNE:
+    return BuildLibcall(RTLIB::UNE_F32, LHS, RHS, CmpInst::ICMP_NE);
+  case CmpInst::FCMP_OLT:
+    return BuildLibcall(RTLIB::OLT_F32, LHS, RHS, CmpInst::ICMP_NE);
+  case CmpInst::FCMP_OGT:
+    return BuildLibcall(RTLIB::OLT_F32, RHS, LHS, CmpInst::ICMP_NE);
+  case CmpInst::FCMP_OGE:
+    return BuildLibcall(RTLIB::OLT_F32, LHS, RHS, CmpInst::ICMP_EQ);
+  case CmpInst::FCMP_OLE:
+    return BuildLibcall(RTLIB::OLT_F32, RHS, LHS, CmpInst::ICMP_EQ);
+  default:
+    return false;
+  }
 }
 
 Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
@@ -690,107 +562,110 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
 
   // G_FADD, G_FSUB, G_FMUL, G_FDIV
   // f32: libcall (__addsf3)
-  // f64: libcall (__adddf3, no runtime)
+  // f64: libcall (__adddf3)
   getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FDIV})
       .libcallFor({S32, S64})
       .scalarize(0)
       .minScalar(0, S32);
 
-  // Comparison: f32 → custom (returns i16 tri-state)
-  // f64 → libcall (__gedf2, __ledf2, etc.) — unimplemented
+  // G_FCMP
+  // f32: libcall (__ltsf2), custom for libsdcc (__fslt)
+  // f64: libcall (__ltdf2)
   getActionDefinitionsBuilder(G_FCMP)
-      .customForCartesianProduct({S8}, {S32})
+      .customFor(STI.getTargetTriple().getEnvironment() == Triple::SDCC,
+                 {{S8, S32}})
+      .libcallForCartesianProduct({S8}, {S32, S64})
       .scalarize(0)
-      .libcallForCartesianProduct({S8}, {S64})
       .minScalar(0, S8)
       .minScalar(1, S32);
 
-  // modf decomposition → libcall (modff/modf), same reference-compiles
-  // policy as the other unimplemented float routines. Custom because the
-  // generic path's stack temporary for the integral part is size-aligned,
-  // which the byte-aligned stack rejects.
+  // G_FMODF
+  // TODO: Simplify to libcall() once stack temporaries follow the DataLayout.
   getActionDefinitionsBuilder(G_FMODF).customFor({S32, S64});
 
-  // Float constant → custom (bitcast FP bits to integer constant)
-  getActionDefinitionsBuilder(G_FCONSTANT).customFor({S64, S32, S16});
+  // G_FCONSTANT
+  getActionDefinitionsBuilder(G_FCONSTANT).lowerFor({S16, S32, S64});
 
-  // Negation/Abs → lower (XOR/AND on sign bit — no libcall needed)
-  getActionDefinitionsBuilder({G_FNEG, G_FABS}).lowerFor({S64, S32, S16});
+  // G_FNEG, G_FABS
+  getActionDefinitionsBuilder({G_FNEG, G_FABS}).lower();
 
-  // Float width conversions:
-  //   f16↔f32: libcall (__extendhfsf2, __truncsfhf2)
-  //   f32↔f64: libcall (__extendsfdf2, __truncdfsf2) — unimplemented
-  getActionDefinitionsBuilder(G_FPEXT).libcallFor({{S32, S16}, {S64, S32}});
+  // G_FPEXT
+  // f16 -> f32: libcall (__extendhfsf2)
+  // to f64: libcall (__extendsfdf2)
+  getActionDefinitionsBuilder(G_FPEXT)
+      .libcallFor({{S32, S16}, {S64, S16}, {S64, S32}})
+      .scalarize(0);
 
-  getActionDefinitionsBuilder(G_FPTRUNC).libcallFor({{S16, S32}, {S32, S64}});
+  // G_FPTRUNC
+  // f32 -> f16: libcall (__truncsfhf2)
+  // from f64: libcall (__truncdfsf2)
+  getActionDefinitionsBuilder(G_FPTRUNC)
+      .libcallFor({{S16, S32}, {S16, S64}, {S32, S64}})
+      .scalarize(0);
 
-  // Float↔int conversions:
-  //   f32↔i32: libcall (__fixsfsi, __floatsisf, etc.)
-  //   f64↔i32/i64: libcall (__fixdfsi, __fixdfdi, etc.) — unimplemented
-  // i128 endpoints (__fixsfti, __floattisf, ...) follow the same
-  // reference-compiles policy as the f64 routines.
+  // G_FPTOSI, G_FPTOUI
+  // f32: libcall (__fixsfsi)
+  // f64: libcall (__fixdfsi)
   getActionDefinitionsBuilder({G_FPTOSI, G_FPTOUI})
       .scalarize(0)
       .libcallForCartesianProduct({S32, S64, S128}, {S32, S64})
       .minScalar(0, S32)
       .minScalar(1, S32);
 
+  // G_SITOFP, G_UITOFP
+  // f32: libcall (__floatsisf)
+  // f64: libcall (__floatsidf)
   getActionDefinitionsBuilder({G_SITOFP, G_UITOFP})
       .scalarize(0)
       .libcallForCartesianProduct({S32, S64}, {S32, S64, S128})
       .minScalar(0, S32)
       .minScalar(1, S32);
 
-  // Saturating float→int: lower to G_FPTOSI/G_FPTOUI + min/max clamp.
-  // The lowered G_FPTOSI/G_FPTOUI will then hit the libcall rules above.
+  // G_FPTOSI_SAT, G_FPTOUI_SAT
   getActionDefinitionsBuilder({G_FPTOSI_SAT, G_FPTOUI_SAT}).lower();
 
+  // G_IS_FPCLASS
   getActionDefinitionsBuilder(G_IS_FPCLASS).lower();
 
-  // FP math functions — all lowered via GCC-compatible libcalls.
-  // f32 uses our runtime (__addsf3 etc.), f64 uses standard GCC names
-  // (__adddf3 etc.) and requires an external soft-float library at link time.
+  // G_FSQRT, G_FSIN, ...
+  // f32: libcall (sinf)
+  // f64: libcall (sin)
+  // clang-format off
   getActionDefinitionsBuilder(
-      {G_FSQRT, G_FSIN, G_FCOS, G_FLOG, G_FLOG2, G_FLOG10, G_FEXP, G_FEXP2})
-      .libcallFor({S32, S64});
+      {G_FSQRT, G_FPOW, G_FREM, G_FMA,
+       G_FSIN, G_FCOS, G_FTAN,
+       G_FLOG, G_FLOG2, G_FLOG10, G_FEXP, G_FEXP2,
+       G_FFLOOR, G_FCEIL, G_FRINT, G_FNEARBYINT,
+       G_INTRINSIC_TRUNC, G_INTRINSIC_ROUND, G_INTRINSIC_ROUNDEVEN,
+       G_FMINNUM, G_FMAXNUM, G_FMINIMUMNUM, G_FMAXIMUMNUM})
+      .libcallFor({S32, S64})
+      .scalarize(0)
+      .minScalar(0, S32);
+  // clang-format on
 
-  getActionDefinitionsBuilder({G_FREM, G_FPOW}).libcallFor({S32, S64});
+  // G_FSINCOS
+  getActionDefinitionsBuilder(G_FSINCOS).custom();
 
-  getActionDefinitionsBuilder({G_FMINNUM, G_FMAXNUM}).libcallFor({S32, S64});
+  // G_FMINIMUM, G_FMAXIMUM
+  getActionDefinitionsBuilder({G_FMINIMUM, G_FMAXIMUM}).lower();
 
-  // minimumNumber/maximumNumber (IEEE-754 2019). For f32, custom-legalize so
-  // that with -ffast-math (nsz) we drop to the cheaper minnum/maxnum (fminf/
-  // fmaxf, which ignore -0/+0 ordering), and otherwise call the precise
-  // fminimum_numf/fmaximum_numf. f64 has no soft-float runtime here, so it
-  // libcalls fminimum_num/fmaximum_num (provided externally, like f64 fmin).
-  getActionDefinitionsBuilder({G_FMINIMUMNUM, G_FMAXIMUMNUM})
-      .customFor({S32})
-      .libcallFor({S64});
+  // G_GET_ROUNDING
+  getActionDefinitionsBuilder(G_GET_ROUNDING).customFor({S32});
 
-  // FP rounding functions — libcalls for both f32 and f64.
-  getActionDefinitionsBuilder({G_FFLOOR, G_FCEIL, G_FRINT, G_FNEARBYINT,
-                               G_INTRINSIC_TRUNC, G_INTRINSIC_ROUND,
-                               G_INTRINSIC_ROUNDEVEN})
-      .libcallFor({S32, S64});
-
-  // G_FMA: libcall (fmaf/fma). G_FMAD: lower to fmul+fadd.
-  getActionDefinitionsBuilder(G_FMA).libcallFor({S32, S64});
-  getActionDefinitionsBuilder(G_FMAD).lower();
-
-  // G_FCOPYSIGN: lower to bit manipulation (extract sign bit, mask, OR).
-  getActionDefinitionsBuilder(G_FCOPYSIGN).lower();
-
-  // G_LROUND/G_LLROUND: float→int rounding via libcall.
-  // Result is S32 (long = i32 on Z80). Input is S32 (float) or S64 (double).
+  // G_LROUND, G_LLROUND
+  // f32: libcall (lroundf)
+  // f64: libcall (lround)
   getActionDefinitionsBuilder({G_LROUND, G_LLROUND})
       .libcallForCartesianProduct({S32}, {S32, S64});
 
-  // Target intrinsics are selected directly. InstructionSelect rechecks
-  // legality through the rules rather than through legalizeIntrinsic, so they
-  // need one here as well.
-  getActionDefinitionsBuilder({G_INTRINSIC, G_INTRINSIC_W_SIDE_EFFECTS,
-                               G_INTRINSIC_CONVERGENT,
-                               G_INTRINSIC_CONVERGENT_W_SIDE_EFFECTS})
+  // G_FMAD
+  getActionDefinitionsBuilder(G_FMAD).lower();
+
+  // G_FCOPYSIGN
+  getActionDefinitionsBuilder(G_FCOPYSIGN).lower();
+
+  // G_INTRINSIC, G_INTRINSIC_W_SIDE_EFFECTS
+  getActionDefinitionsBuilder({G_INTRINSIC, G_INTRINSIC_W_SIDE_EFFECTS})
       .alwaysLegal();
 
   verify(*STI.getInstrInfo());
@@ -1247,76 +1122,45 @@ bool Z80LegalizerInfo::legalizeCustom(LegalizerHelper &Helper, MachineInstr &MI,
   }
 
   case TargetOpcode::G_FCMP:
-    return legalizeFCmp(Helper, MI, LocObserver);
+    if (MIRBuilder.getMF().getTarget().getTargetTriple().getEnvironment() !=
+        Triple::SDCC)
+      return false;
+    return legalizeFCmpSDCC(Helper, MI, LocObserver);
 
   case TargetOpcode::G_FMODF: {
-    // Same libcall the generic path would emit, but with a byte-aligned
-    // slot for the integral part.
-    Register DstFrac = MI.getOperand(0).getReg();
-    Register DstInt = MI.getOperand(1).getReg();
-    Register Src = MI.getOperand(2).getReg();
-    LLT Ty = MRI.getType(DstFrac);
-    MachineFunction &MF = MIRBuilder.getMF();
-    LLVMContext &Ctx = MF.getFunction().getContext();
-    bool IsF64 = Ty == S64;
-    Type *FltTy = IsF64 ? Type::getDoubleTy(Ctx) : Type::getFloatTy(Ctx);
-    int FI = MF.getFrameInfo().CreateStackObject(Ty.getSizeInBytes(), Align(1),
-                                                 /*isSpillSlot=*/false);
-    auto Slot = MIRBuilder.buildFrameIndex(P0, FI);
-    RTLIB::Libcall LC = IsF64 ? RTLIB::MODF_F64 : RTLIB::MODF_F32;
+    // modf x -> frac = modff x, &int (modf for f64)
+    auto [Frac, Int, Src] = MI.getFirst3Regs();
+    LLT Ty = MRI.getType(Frac);
+    LLVMContext &Ctx = MIRBuilder.getMF().getFunction().getContext();
+    Type *FltTy = Ty == S64 ? Type::getDoubleTy(Ctx) : Type::getFloatTy(Ctx);
+    MachinePointerInfo PtrInfo;
+    auto Slot = Helper.createStackTemporary(
+        TypeSize::getFixed(Ty.getSizeInBytes()), Align(1), PtrInfo);
     if (Helper.createLibcall(
-            LC, {DstFrac, FltTy, 0},
+            Ty == S64 ? RTLIB::MODF_F64 : RTLIB::MODF_F32, {Frac, FltTy, 0},
             {{Src, FltTy, 0}, {Slot.getReg(0), PointerType::get(Ctx, 0), 1}},
             LocObserver, &MI) != LegalizerHelper::Legalized)
       return false;
-    auto *MMO = MF.getMachineMemOperand(
-        MachinePointerInfo::getFixedStack(MF, FI), MachineMemOperand::MOLoad,
-        Ty.getSizeInBytes(), Align(1));
-    MIRBuilder.buildLoad(DstInt, Slot, *MMO);
+    MIRBuilder.buildLoad(Int, Slot, PtrInfo, Align(1));
     MI.eraseFromParent();
     return true;
   }
 
-  case TargetOpcode::G_FCONSTANT: {
-    // Bitcast the floating-point constant to its integer bit representation.
-    // The resulting i32 constant will be narrowed to two i16 values by the
-    // existing G_CONSTANT legalization rules.
-    const ConstantFP *CF = MI.getOperand(1).getFPImm();
-    APInt IntVal = CF->getValueAPF().bitcastToAPInt();
-    MIRBuilder.buildConstant(MI.getOperand(0).getReg(), IntVal);
+  case TargetOpcode::G_FSINCOS: {
+    // sincos x -> sin x, cos x
+    auto [Sin, Cos, Src] = MI.getFirst3Regs();
+    MIRBuilder.buildInstr(TargetOpcode::G_FSIN, {Sin}, {Src}, MI.getFlags());
+    MIRBuilder.buildInstr(TargetOpcode::G_FCOS, {Cos}, {Src}, MI.getFlags());
     MI.eraseFromParent();
     return true;
   }
 
-  case TargetOpcode::G_FMINIMUMNUM:
-  case TargetOpcode::G_FMAXIMUMNUM: {
-    bool IsMin = MI.getOpcode() == TargetOpcode::G_FMINIMUMNUM;
-    Register Dst = MI.getOperand(0).getReg();
-    Register LHS = MI.getOperand(1).getReg();
-    Register RHS = MI.getOperand(2).getReg();
-
-    if (MI.getFlag(MachineInstr::FmNsz)) {
-      // -ffast-math (no signed zeros): minimumNumber/maximumNumber collapse to
-      // the cheaper minnum/maxnum (fminf/fmaxf), which ignore -0/+0 ordering.
-      MIRBuilder.buildInstr(IsMin ? TargetOpcode::G_FMINNUM
-                                  : TargetOpcode::G_FMAXNUM,
-                            {Dst}, {LHS, RHS}, MI.getFlags());
-      MI.eraseFromParent();
-      return true;
-    }
-
-    // Precise IEEE-754 2019 minimumNumber/maximumNumber libcall.
-    MachineFunction &MF = MIRBuilder.getMF();
-    auto &Ctx = MF.getFunction().getContext();
-    Type *F32Ty = Type::getFloatTy(Ctx);
-    auto Status = Helper.createLibcall(
-        IsMin ? RTLIB::FMINIMUM_NUM_F32 : RTLIB::FMAXIMUM_NUM_F32,
-        {Dst, F32Ty, 0}, {{LHS, F32Ty, 0}, {RHS, F32Ty, 1}}, LocObserver, &MI);
-    if (Status != LegalizerHelper::Legalized)
-      return false;
+  case TargetOpcode::G_GET_ROUNDING:
+    // Z80 soft-float runtimes always round to nearest.
+    MIRBuilder.buildConstant(MI.getOperand(0).getReg(), 1);
     MI.eraseFromParent();
     return true;
-  }
+
   default:
     return false;
   }

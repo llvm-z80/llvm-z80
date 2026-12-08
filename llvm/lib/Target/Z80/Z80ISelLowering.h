@@ -36,6 +36,11 @@ public:
     return Type::getInt16Ty(Ctx);
   }
 
+  FPImmAction getFPImmAction(const APFloat &Imm, LLT Ty,
+                             bool ForCodeSize = false) const override {
+    return FPImmAction::Bitcast;
+  }
+
   // While integer division isn't "cheap", long division is not all that much
   // slower than long multiplication, and the division->multiplication
   // optimization this disables performs multiplciation at double the width,

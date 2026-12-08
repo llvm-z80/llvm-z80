@@ -25,10 +25,10 @@ define i8 @fcmp_ueq(float %a, float %b) {
   ret i8 %r
 }
 
-; Ordered NE: __nesf2 + __unordsf2, AND result
+; Ordered NE: __eqsf2 + __unordsf2, AND result
 define i8 @fcmp_one(float %a, float %b) {
 ; CHECK-LABEL: fcmp_one:
-; CHECK:       call ___nesf2
+; CHECK:       call ___eqsf2
 ; CHECK:       call ___unordsf2
 ; CHECK:       and
   %c = fcmp one float %a, %b
@@ -36,7 +36,7 @@ define i8 @fcmp_one(float %a, float %b) {
   ret i8 %r
 }
 
-; Unordered NE: single __nesf2 call (no __unordsf2 needed)
+; Unordered NE: single __nesf2 call
 define i8 @fcmp_une(float %a, float %b) {
 ; CHECK-LABEL: fcmp_une:
 ; CHECK:       call ___nesf2
@@ -76,22 +76,12 @@ define i8 @fcmp_ogt(float %a, float %b) {
   ret i8 %r
 }
 
-; Unordered GT: __gtsf2 + __unordsf2
+; Unordered GT: single __lesf2 call
 define i8 @fcmp_ugt(float %a, float %b) {
 ; CHECK-LABEL: fcmp_ugt:
-; CHECK:       call ___gtsf2
-; CHECK:       call ___unordsf2
-  %c = fcmp ugt float %a, %b
-  %r = zext i1 %c to i8
-  ret i8 %r
-}
-
-; nnan alone drops the NaN test.
-define i8 @fcmp_ult_nnan(float %a, float %b) {
-; CHECK-LABEL: fcmp_ult_nnan:
-; CHECK:       call ___ltsf2
+; CHECK:       call ___lesf2
 ; CHECK-NOT:   call ___unordsf2
-  %c = fcmp nnan ult float %a, %b
+  %c = fcmp ugt float %a, %b
   %r = zext i1 %c to i8
   ret i8 %r
 }
