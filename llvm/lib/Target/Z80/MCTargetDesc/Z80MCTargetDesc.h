@@ -1,27 +1,25 @@
-//===-- Z80MCTargetDesc.h - Z80 Target Descriptions -------------*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file provides Z80 specific target descriptions.
-//
+///
+/// \file
+/// This file provides Z80 specific target descriptions.
+///
 //===----------------------------------------------------------------------===//
 
-#ifndef LLVM_Z80_MCTARGET_DESC_H
-#define LLVM_Z80_MCTARGET_DESC_H
+#ifndef LLVM_LIB_TARGET_Z80_MCTARGETDESC_Z80MCTARGETDESC_H
+#define LLVM_LIB_TARGET_Z80_MCTARGETDESC_Z80MCTARGETDESC_H
 
-#include "llvm/ADT/Sequence.h"
 #include "llvm/MC/MCInstrDesc.h"
-#include "llvm/Support/DataTypes.h"
-
+#include <cstdint>
 #include <memory>
 
 namespace llvm {
 
-class FeatureBitset;
 class MCAsmBackend;
 class MCCodeEmitter;
 class MCContext;
@@ -33,14 +31,10 @@ class MCTargetOptions;
 class StringRef;
 class Target;
 class Triple;
-class raw_pwrite_stream;
 
-Target &getTheZ80Target();
-Target &getTheSM83Target();
-
-/// Maps an empty or "generic" CPU name to the triple's default. Code
-/// generation and the assembler both go through here so they cannot differ.
+namespace Z80_MC {
 StringRef selectZ80CPU(StringRef CPU, const Triple &TT);
+} // namespace Z80_MC
 
 MCInstrInfo *createZ80MCInstrInfo();
 
@@ -50,26 +44,10 @@ MCCodeEmitter *createZ80MCCodeEmitter(const MCInstrInfo &MCII, MCContext &Ctx);
 /// Creates an assembly backend for Z80.
 MCAsmBackend *createZ80AsmBackend(const Target &T, const MCSubtargetInfo &STI,
                                   const MCRegisterInfo &MRI,
-                                  const llvm::MCTargetOptions &TO);
+                                  const MCTargetOptions &TO);
 
 /// Creates an ELF object writer for Z80.
 std::unique_ptr<MCObjectTargetWriter> createZ80ELFObjectWriter(uint8_t OSABI);
-
-} // end namespace llvm
-
-#define GET_REGINFO_ENUM
-#include "Z80GenRegisterInfo.inc"
-
-#define GET_INSTRINFO_ENUM
-#include "Z80GenInstrInfo.inc"
-
-#define GET_SUBTARGETINFO_ENUM
-#include "Z80GenSubtargetInfo.inc"
-
-namespace llvm {
-template <> struct enum_iteration_traits<decltype(Z80::NoRegister)> {
-  static constexpr bool is_iterable = true;
-};
 
 namespace Z80Op {
 
@@ -81,4 +59,13 @@ enum OperandType : unsigned {
 
 } // namespace llvm
 
-#endif // LLVM_Z80_MCTARGET_DESC_H
+#define GET_REGINFO_ENUM
+#include "Z80GenRegisterInfo.inc"
+
+#define GET_INSTRINFO_ENUM
+#include "Z80GenInstrInfo.inc"
+
+#define GET_SUBTARGETINFO_ENUM
+#include "Z80GenSubtargetInfo.inc"
+
+#endif // LLVM_LIB_TARGET_Z80_MCTARGETDESC_Z80MCTARGETDESC_H
