@@ -2177,22 +2177,6 @@ bool Z80InstrInfo::shouldOutlineFromFunctionByDefault(
   return MF.getFunction().hasMinSize();
 }
 
-bool Z80InstrInfo::isFunctionSafeToOutlineFrom(
-    MachineFunction &MF, bool OutlineFromLinkOnceODRs) const {
-  const Function &F = MF.getFunction();
-
-  if (!OutlineFromLinkOnceODRs && F.hasLinkOnceODRLinkage())
-    return false;
-
-  // An interrupt handler is measured by the latency it adds to whatever it
-  // interrupted, and it runs on whatever stack that code left behind.
-  // Neither wants a call frame it did not ask for.
-  if (F.hasFnAttribute("interrupt"))
-    return false;
-
-  return true;
-}
-
 std::optional<std::unique_ptr<outliner::OutlinedFunction>>
 Z80InstrInfo::getOutliningCandidateInfo(
     const MachineModuleInfo &MMI,

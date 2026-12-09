@@ -639,8 +639,7 @@ public:
 
   bool shouldOutlineFromFunctionByDefault(MachineFunction &MF) const override;
 
-  bool isFunctionSafeToOutlineFrom(MachineFunction &MF,
-                                   bool OutlineFromLinkOnceODRs) const override;
+  bool supportsSectionAwareOutlining() const override { return true; }
 
   std::optional<std::unique_ptr<outliner::OutlinedFunction>>
   getOutliningCandidateInfo(
