@@ -47,8 +47,6 @@ public:
   bool isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                      const TargetTransformInfo::LSRCost &C2) const override;
 
-  // Registers are scarce, so computing a select operand before the branch is
-  // expensive even for cheap arithmetic.
   bool isExpensiveToSpeculativelyExecute(const Instruction *I) const override;
 
   BranchProbability getPredictableBranchThreshold() const override {
@@ -59,11 +57,6 @@ public:
     return true;
   }
 
-  // Z80 has only 3 GP register pairs (BC, DE, HL). Inlining large functions
-  // causes massive register spilling that dwarfs the benefit.
-  // Allow inlining for:
-  //   - functions marked inlinehint (e.g. Rust iterators)
-  //   - small functions (≤ 10 instructions) where call overhead dominates
   bool areInlineCompatible(const Function *Caller,
                            const Function *Callee) const override;
 };

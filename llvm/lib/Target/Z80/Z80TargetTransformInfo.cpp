@@ -10,6 +10,7 @@
 #include "llvm/IR/PatternMatch.h"
 
 using namespace llvm;
+using namespace llvm::PatternMatch;
 
 bool Z80TTIImpl::isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                                const TargetTransformInfo::LSRCost &C2) const {
@@ -28,78 +29,68 @@ bool Z80TTIImpl::isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                   C2.NumBaseAdds, C2.ScaleCost, C2.ImmCost, C2.SetupCost);
 }
 
-bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
-  auto *BO = dyn_cast<BinaryOperator>(I);
-  if (!BO || !I->getType()->isIntegerTy()) {
-    // 1. A compare narrows values, so computing the compare before the
-    //    branch is usually beneficial.
-    auto IsBool = [](const Value *V) {
-      return V->getType()->getScalarType()->isIntegerTy(1);
-    };
-    if (IsBool(I))
-      return false;
-    // 2. Keep a cast turning a compare result into a number before the
-    //    branch.
-    if (isa<CastInst>(I) && IsBool(I->getOperand(0)))
-      return false;
-    // 3. Leave an instruction doing nothing in place.
-    if (isa<FreezeInst, BitCastInst, AddrSpaceCastInst, PtrToIntInst,
-            IntToPtrInst, ExtractValueInst, InsertValueInst>(I))
-      return false;
-    // 4. Optimize an operation outside 1 to 3 by running the operation
-    //    after the branch.
-    return true;
+// Return the value that provides the byte of \p V at bit \p Lo. Look through
+// operations with a constant that leave the byte unchanged.
+static const Value *getByteProvider(const Value *V, unsigned Lo) {
+  const APInt *C;
+  while (auto *Op = dyn_cast<BinaryOperator>(V)) {
+    if (!match(Op->getOperand(1), m_APInt(C)))
+      break;
+    unsigned Width = std::min(8u, C->getBitWidth() - Lo);
+    APInt Byte = C->extractBits(Width, Lo);
+    bool Unchanged = false;
+    switch (Op->getOpcode()) {
+    case Instruction::Xor:
+    case Instruction::Or:
+      Unchanged = Byte.isZero();
+      break;
+    case Instruction::And:
+      Unchanged = Byte.isAllOnes();
+      break;
+    case Instruction::Add:
+    case Instruction::Sub:
+      // A carry or borrow from a lower bit also changes the byte. So the
+      // constant must be zero up to the end of the byte.
+      Unchanged = C->countr_zero() >= Lo + Width;
+      break;
+    default:
+      break;
+    }
+    if (!Unchanged)
+      break;
+    V = Op->getOperand(0);
   }
-  // 5. Computing integer arithmetic before the branch raises register
-  //    pressure, so move the arithmetic after the branch.
+  return V;
+}
+
+// Whether \p I shares a byte with the other arm of the select using \p I.
+static bool sharesByteWithOtherArm(const Instruction *I) {
   auto *Sel = I->hasOneUse() ? dyn_cast<SelectInst>(I->user_back()) : nullptr;
   if (!Sel)
-    return true;
-  // Returns the value providing the byte of V at bit Lo. The byte comes
-  // unchanged from the first operand of
-  //   - xor or or with a constant zero byte there,
-  //   - and with a constant all-ones byte there,
-  //   - add or sub with a constant zero there and in every byte below,
-  // so the search continues there. Otherwise V itself provides the byte.
-  auto ByteSource = [](const Value *V, unsigned Lo) {
-    while (auto *Op = dyn_cast<BinaryOperator>(V)) {
-      const APInt *C;
-      if (!PatternMatch::match(Op->getOperand(1), PatternMatch::m_APInt(C)))
-        break;
-      unsigned Width = std::min(8u, C->getBitWidth() - Lo);
-      APInt Byte = C->extractBits(Width, Lo);
-      bool Unchanged;
-      switch (Op->getOpcode()) {
-      case Instruction::Xor:
-      case Instruction::Or:
-        Unchanged = Byte.isZero();
-        break;
-      case Instruction::And:
-        Unchanged = Byte.isAllOnes();
-        break;
-      case Instruction::Add:
-      case Instruction::Sub:
-        Unchanged = C->extractBits(Lo + Width, 0).isZero();
-        break;
-      default:
-        Unchanged = false;
-        break;
-      }
-      if (!Unchanged)
-        break;
-      V = Op->getOperand(0);
-    }
-    return V;
-  };
-  // 6. When both arms share a byte, computing the arithmetic before the
-  //    branch is beneficial, so keep the arithmetic in place.
+    return false;
   const Value *Other =
       Sel->getTrueValue() == I ? Sel->getFalseValue() : Sel->getTrueValue();
   for (unsigned Lo = 0; Lo < I->getType()->getIntegerBitWidth(); Lo += 8)
-    if (ByteSource(I, Lo) == ByteSource(Other, Lo))
-      return false;
-  // 7. Move integer arithmetic with no shared byte after the branch.
-  return true;
+    if (getByteProvider(I, Lo) == getByteProvider(Other, Lo))
+      return true;
+  return false;
+}
+
+bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
+  // Move integer arithmetic after the branch unless both arms share a byte.
+  if (isa<BinaryOperator>(I) && I->getType()->isIntegerTy())
+    return !sharesByteWithOtherArm(I);
+  // Before the branch, keep compares, casts of compare results and free
+  // instructions. Move the rest after the branch.
+  auto IsBool = [](const Value *V) {
+    return V->getType()->isIntOrIntVectorTy(1);
+  };
+  SmallVector<const Value *, 4> Ops(I->operand_values());
+  bool Keep =
+      IsBool(I) || (isa<CastInst>(I) && IsBool(I->getOperand(0))) ||
+      getInstructionCost(I, Ops, TargetTransformInfo::TCK_SizeAndLatency) ==
+          TargetTransformInfo::TCC_Free;
+  return !Keep;
 }
 
 bool Z80TTIImpl::areInlineCompatible(const Function *Caller,

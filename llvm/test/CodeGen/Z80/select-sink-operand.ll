@@ -82,11 +82,11 @@ define i16 @move_call(i16 %x, i16 %z, i16 %y, i1 %c) {
   ret i16 %r
 }
 
-define ptr @move_address(ptr %p, ptr %q, i1 %c) {
+define ptr @move_address(ptr %p, ptr %q, i16 %x, i1 %c) {
 ; CHECK-LABEL: @move_address(
 ; CHECK:       select.true.sink:
-; CHECK-NEXT:    %a = getelementptr i8, ptr %p, i16 2
-  %a = getelementptr i8, ptr %p, i16 2
+; CHECK-NEXT:    %a = getelementptr i8, ptr %p, i16 %x
+  %a = getelementptr i8, ptr %p, i16 %x
   %r = select i1 %c, ptr %a, ptr %q
   ret ptr %r
 }
