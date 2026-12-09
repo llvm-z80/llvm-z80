@@ -385,6 +385,8 @@ void MCObjectFileInfo::initELFMCObjectFileInfo(const Triple &T, bool Large) {
         PositionIndependent ? dwarf::DW_EH_PE_pcrel : dwarf::DW_EH_PE_absptr;
     break;
   case Triple::xtensa:
+  case Triple::z80:
+  case Triple::sm83:
     FDECFIEncoding = dwarf::DW_EH_PE_sdata4;
     break;
   default:

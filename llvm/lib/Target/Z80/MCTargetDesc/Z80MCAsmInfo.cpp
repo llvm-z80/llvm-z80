@@ -35,7 +35,7 @@ Z80MCAsmInfo::Z80MCAsmInfo(const Triple &TT, const MCTargetOptions &Options)
   // While the platform uses 2-byte pointers, the ELF files use 4-byte ones;
   // this field is used, among others, by the DWARF debug structures.
   CodePointerSize = 4;
-  CalleeSaveStackSlotSize = 0;
+  CalleeSaveStackSlotSize = 2;
   SeparatorString = "\n";
   CommentString = ";";
   UseMotorolaIntegers = true;
@@ -50,7 +50,7 @@ Z80MCAsmInfoSDCC::Z80MCAsmInfoSDCC(const Triple &TT,
                                    const MCTargetOptions &Options)
     : MCAsmInfo(Options) {
   CodePointerSize = 2;
-  CalleeSaveStackSlotSize = 0;
+  CalleeSaveStackSlotSize = 2;
   SeparatorString = "\n";
   CommentString = ";";
   MaxInstLength = 4;
@@ -125,7 +125,7 @@ Z80MCAsmInfoZ88DK::Z80MCAsmInfoZ88DK(const Triple &TT,
                                      const MCTargetOptions &Options)
     : MCAsmInfo(Options) {
   CodePointerSize = 2;
-  CalleeSaveStackSlotSize = 0;
+  CalleeSaveStackSlotSize = 2;
   SeparatorString = "\n";
   CommentString = ";";
   IsZ88DK = true;

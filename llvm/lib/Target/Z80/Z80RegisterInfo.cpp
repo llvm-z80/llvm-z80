@@ -80,7 +80,7 @@ static unsigned getPopOpcode(Register R) { return Z80::getPopOpcode(R); }
 //===----------------------------------------------------------------------===//
 
 Z80RegisterInfo::Z80RegisterInfo()
-    : Z80GenRegisterInfo(/*RA=*/0, /*DwarfFlavor=*/0, /*EHFlavor=*/0,
+    : Z80GenRegisterInfo(/*RA=*/Z80::PC, /*DwarfFlavor=*/0, /*EHFlavor=*/0,
                          /*PC=*/0, /*HwMode=*/0) {}
 
 const MCPhysReg *
