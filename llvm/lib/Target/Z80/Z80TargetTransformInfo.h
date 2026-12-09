@@ -1,29 +1,31 @@
-//===- Z80TargetTransformInfo.h - Z80 specific TTI --------------*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file defines a TargetTransformInfo::Concept conforming object specific
-// to the Z80 target machine. It uses the target's detailed information to
-// provide more precise answers to certain TTI queries, while letting the
-// target-independent and default TTI implementations handle the rest.
-//
+///
+/// \file
+/// This file defines the TargetTransformInfo implementation for Z80 targets.
+///
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_LIB_TARGET_Z80_Z80TARGETTRANSFORMINFO_H
 #define LLVM_LIB_TARGET_Z80_Z80TARGETTRANSFORMINFO_H
 
+#include "Z80Subtarget.h"
 #include "Z80TargetMachine.h"
+#include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/CodeGen/BasicTTIImpl.h"
+#include "llvm/IR/Function.h"
 #include "llvm/Support/BranchProbability.h"
 
 namespace llvm {
 
-class Z80TTIImpl : public BasicTTIImplBase<Z80TTIImpl> {
+class Z80TTIImpl final : public BasicTTIImplBase<Z80TTIImpl> {
   using BaseT = BasicTTIImplBase<Z80TTIImpl>;
+  using TTI = TargetTransformInfo;
 
   friend BaseT;
 
@@ -36,19 +38,8 @@ class Z80TTIImpl : public BasicTTIImplBase<Z80TTIImpl> {
 
 public:
   explicit Z80TTIImpl(const Z80TargetMachine *TM, const Function &F)
-      : BaseT(TM, F.getParent()->getDataLayout()), ST(TM->getSubtargetImpl(F)),
+      : BaseT(TM, F.getDataLayout()), ST(TM->getSubtargetImpl(F)),
         TLI(ST->getTargetLowering()), OptLevel(TM->getOptLevel()) {}
-
-  // All div, rem, and divrem ops are libcalls, so any possible combination
-  // exists.
-  bool hasDivRemOp(Type *DataType, bool IsSigned) const override {
-    return true;
-  }
-
-  bool isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
-                     const TargetTransformInfo::LSRCost &C2) const override;
-
-  bool isExpensiveToSpeculativelyExecute(const Instruction *I) const override;
 
   BranchProbability getPredictableBranchThreshold() const override {
     return BranchProbability(0, 1);
@@ -58,10 +49,19 @@ public:
     return true;
   }
 
+  bool isLSRCostLess(const TTI::LSRCost &C1,
+                     const TTI::LSRCost &C2) const override;
+
+  bool hasDivRemOp(Type *DataType, bool IsSigned) const override {
+    return true;
+  }
+
+  bool isExpensiveToSpeculativelyExecute(const Instruction *I) const override;
+
   bool areInlineCompatible(const Function *Caller,
                            const Function *Callee) const override;
 };
 
-} // end namespace llvm
+} // namespace llvm
 
-#endif // not LLVM_LIB_TARGET_Z80_Z80TARGETTRANSFORMINFO_H
+#endif // LLVM_LIB_TARGET_Z80_Z80TARGETTRANSFORMINFO_H

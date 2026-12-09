@@ -1,4 +1,4 @@
-//===- Z80TargetTransformInfo.cpp - Z80 specific TTI ----------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -12,8 +12,8 @@
 using namespace llvm;
 using namespace llvm::PatternMatch;
 
-bool Z80TTIImpl::isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
-                               const TargetTransformInfo::LSRCost &C2) const {
+bool Z80TTIImpl::isLSRCostLess(const TTI::LSRCost &C1,
+                               const TTI::LSRCost &C2) const {
   // More than three 16-bit IVs can cost LSR a lot in spills and reloads,
   // so add a large penalty to more than three IVs.
   unsigned C1Insns = C1.Insns + 8 * (std::max(C1.AddRecCost, 3u) - 3);
@@ -88,8 +88,7 @@ bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
   SmallVector<const Value *, 4> Ops(I->operand_values());
   bool Keep =
       IsBool(I) || (isa<CastInst>(I) && IsBool(I->getOperand(0))) ||
-      getInstructionCost(I, Ops, TargetTransformInfo::TCK_SizeAndLatency) ==
-          TargetTransformInfo::TCC_Free;
+      getInstructionCost(I, Ops, TTI::TCK_SizeAndLatency) == TTI::TCC_Free;
   return !Keep;
 }
 
