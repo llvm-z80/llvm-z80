@@ -47,10 +47,18 @@ public:
 
   bool isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                      const TargetTransformInfo::LSRCost &C2) const override {
-    // Prefer instruction count to the other metrics.
-    return std::tie(C1.Insns, C1.NumRegs, C1.AddRecCost, C1.NumIVMuls,
+    // More than three 16-bit IVs can cost LSR a lot in spills and reloads,
+    // so add a large penalty to more than three IVs.
+    unsigned C1Insns = C1.Insns + 8 * (std::max(C1.AddRecCost, 3u) - 3);
+    unsigned C2Insns = C2.Insns + 8 * (std::max(C2.AddRecCost, 3u) - 3);
+    // If we need to emit adds inside the loop to add up base registers, then
+    // we need at least one extra temporary register.
+    unsigned C1NumRegs = C1.NumRegs + (C1.NumBaseAdds != 0);
+    unsigned C2NumRegs = C2.NumRegs + (C2.NumBaseAdds != 0);
+
+    return std::tie(C1Insns, C1NumRegs, C1.AddRecCost, C1.NumIVMuls,
                     C1.NumBaseAdds, C1.ScaleCost, C1.ImmCost, C1.SetupCost) <
-           std::tie(C2.Insns, C2.NumRegs, C2.AddRecCost, C2.NumIVMuls,
+           std::tie(C2Insns, C2NumRegs, C2.AddRecCost, C2.NumIVMuls,
                     C2.NumBaseAdds, C2.ScaleCost, C2.ImmCost, C2.SetupCost);
   }
 
