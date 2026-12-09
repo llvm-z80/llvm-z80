@@ -29,6 +29,7 @@ class Z80TTIImpl : public BasicTTIImplBase<Z80TTIImpl> {
 
   const Z80Subtarget *ST;
   const Z80TargetLowering *TLI;
+  CodeGenOptLevel OptLevel;
 
   const Z80Subtarget *getST() const { return ST; }
   const Z80TargetLowering *getTLI() const { return TLI; }
@@ -36,7 +37,7 @@ class Z80TTIImpl : public BasicTTIImplBase<Z80TTIImpl> {
 public:
   explicit Z80TTIImpl(const Z80TargetMachine *TM, const Function &F)
       : BaseT(TM, F.getParent()->getDataLayout()), ST(TM->getSubtargetImpl(F)),
-        TLI(ST->getTargetLowering()) {}
+        TLI(ST->getTargetLowering()), OptLevel(TM->getOptLevel()) {}
 
   // All div, rem, and divrem ops are libcalls, so any possible combination
   // exists.

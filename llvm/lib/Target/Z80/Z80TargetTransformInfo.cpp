@@ -95,9 +95,12 @@ bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
 
 bool Z80TTIImpl::areInlineCompatible(const Function *Caller,
                                      const Function *Callee) const {
-  if (Callee->hasFnAttribute(Attribute::InlineHint))
+  if (Callee->hasFnAttribute(Attribute::AlwaysInline) ||
+      Callee->hasFnAttribute(Attribute::InlineHint))
     return true;
-  if (Callee->getInstructionCount() <= 10)
-    return true;
-  return false;
+  // TODO: Move this limit to the inline cost model when upstream allows it.
+  unsigned Limit = 10;
+  if (OptLevel == CodeGenOptLevel::Aggressive && !Caller->hasOptSize())
+    Limit = 100;
+  return Callee->getInstructionCount() <= Limit;
 }
