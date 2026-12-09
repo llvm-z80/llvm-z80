@@ -94,6 +94,8 @@ bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
 
 bool Z80TTIImpl::areInlineCompatible(const Function *Caller,
                                      const Function *Callee) const {
+  if (!BaseT::areInlineCompatible(Caller, Callee))
+    return false;
   if (Callee->hasFnAttribute(Attribute::AlwaysInline) ||
       Callee->hasFnAttribute(Attribute::InlineHint))
     return true;
