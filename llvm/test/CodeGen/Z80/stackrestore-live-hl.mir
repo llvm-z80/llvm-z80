@@ -1,0 +1,76 @@
+# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=post-ra-pseudos %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=sm83 -run-pass=post-ra-pseudos %s -o - | FileCheck %s --check-prefix=SM83
+#
+# https://github.com/llvm-z80/llvm-z80/issues/111
+#
+# SP can only be loaded from HL, IX or IY, so a copy from BC or DE goes
+# through HL. A live HL must come out unchanged. PUSH/POP can't save it,
+# since LD SP,HL moves SP.
+
+---
+name:            de_to_sp_hl_live
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl, $de
+    $sp = COPY $de
+    RET implicit $hl
+...
+---
+name:            bc_to_sp_hl_live_de_dead
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl, $bc
+    $sp = COPY $bc
+    RET implicit $hl
+...
+---
+name:            bc_to_sp_hl_de_live_iy_dead
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $hl, $de, $bc
+    $sp = COPY $bc
+    RET implicit $hl, implicit $de
+...
+---
+name:            bc_to_sp_hl_dead
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $bc
+    $sp = COPY $bc
+    RET
+...
+
+# CHECK-LABEL: name: de_to_sp_hl_live
+# CHECK:      EX_DE_HL
+# CHECK-NEXT: LD_SP_HL
+# CHECK-NEXT: EX_DE_HL
+# CHECK-NEXT: RET
+
+# CHECK-LABEL: name: bc_to_sp_hl_live_de_dead
+# CHECK:      EX_DE_HL
+# CHECK-NEXT: $l = LD_r_r $c
+# CHECK-NEXT: $h = LD_r_r $b
+# CHECK-NEXT: LD_SP_HL
+# CHECK-NEXT: EX_DE_HL
+# CHECK-NEXT: RET
+
+# CHECK-LABEL: name: bc_to_sp_hl_de_live_iy_dead
+# CHECK:      PUSH_BC
+# CHECK-NEXT: POP_IY
+# CHECK-NEXT: LD_SP_IY
+# CHECK-NEXT: RET
+
+# HL dead: the plain copy through HL is unchanged.
+# CHECK-LABEL: name: bc_to_sp_hl_dead
+# CHECK:      $l = LD_r_r $c
+# CHECK-NEXT: $h = LD_r_r $b
+# CHECK-NEXT: LD_SP_HL
+# CHECK-NEXT: RET
+
+# SM83 has no EX DE,HL and keeps the plain copy.
+# SM83-LABEL: name: de_to_sp_hl_live
+# SM83-NOT:   EX_DE_HL

@@ -203,13 +203,48 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     case Z80::IY:
       BuildMI(MBB, I, DL, get(Z80::LD_SP_IY));
       return;
-    default:
-      // BC/DE → SP: route through HL (LD HL,src; LD SP,HL)
-      // HL is clobbered, but stackrestore is typically at scope exit
-      // where HL is dead.
-      copyPhysReg(MBB, I, DL, Z80::HL, SrcReg, KillSrc);
-      BuildMI(MBB, I, DL, get(Z80::LD_SP_HL));
-      return;
+    default: {
+      // BC/DE → SP: only HL, IX and IY can be loaded into SP, so route
+      // through HL (LD HL,src; LD SP,HL). HL may hold a live value, such as
+      // an i16 return value, so it must not be clobbered when it is live.
+      const TargetRegisterInfo *TRI = STI->getRegisterInfo();
+      auto Dead = [&](Register R) {
+        return MBB.computeRegisterLiveness(TRI, R, I) ==
+               MachineBasicBlock::LQR_Dead;
+      };
+      if (STI->isSM83() || Dead(Z80::HL)) {
+        copyPhysReg(MBB, I, DL, Z80::HL, SrcReg, KillSrc);
+        BuildMI(MBB, I, DL, get(Z80::LD_SP_HL));
+        return;
+      }
+      // SP can't be written without HL, so swap it out of the way. PUSH/POP
+      // can't save it: LD SP,HL moves SP and the saved copy is lost.
+      if (SrcReg == Z80::DE) {
+        // EX DE,HL; LD SP,HL; EX DE,HL: both registers end up unchanged.
+        BuildMI(MBB, I, DL, get(Z80::EX_DE_HL));
+        BuildMI(MBB, I, DL, get(Z80::LD_SP_HL));
+        BuildMI(MBB, I, DL, get(Z80::EX_DE_HL));
+        return;
+      }
+      if (Dead(Z80::DE)) {
+        // The first swap only parks HL in DE, which holds nothing live.
+        MachineInstr *Swap = BuildMI(MBB, I, DL, get(Z80::EX_DE_HL));
+        Swap->findRegisterUseOperand(Z80::DE, TRI)->setIsUndef();
+        Z80::buildLD8(MBB, I, DL, *this, Z80::L, Z80::C);
+        Z80::buildLD8(MBB, I, DL, *this, Z80::H, Z80::B);
+        BuildMI(MBB, I, DL, get(Z80::LD_SP_HL));
+        BuildMI(MBB, I, DL, get(Z80::EX_DE_HL));
+        return;
+      }
+      if (Dead(Z80::IY)) {
+        BuildMI(MBB, I, DL, get(Z80::PUSH_BC));
+        BuildMI(MBB, I, DL, get(Z80::POP_IY));
+        BuildMI(MBB, I, DL, get(Z80::LD_SP_IY));
+        return;
+      }
+      reportFatalUsageError(
+          "cannot restore SP from BC: HL, DE and IY are all live");
+    }
     }
   }
 
