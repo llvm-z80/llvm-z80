@@ -2,24 +2,19 @@
 
 ; https://github.com/llvm-z80/llvm-z80/issues/111
 ;
-; Restoring SP from BC or DE is routed through HL, but register allocation is
-; not told that HL is written. Under __sdcccall(0) an i16 is returned in HL,
-; so the restore overwrites the return value with the saved stack pointer.
-;
-; The result is already in HL once its high byte is zeroed. HL must be
-; parked in DE while the saved SP is moved through it, then swapped back.
+; SP can only be loaded from HL. Under __sdcccall(0) an i16 is returned in HL,
+; so the restore must not leave the saved stack pointer there: the result is
+; kept out of HL until after LD SP,HL.
 
 define cc128 i16 @vla_return_hl(i16 %n) {
 ; CHECK-LABEL: _vla_return_hl:
-; CHECK:       ld h,#0
-; CHECK-NEXT:  ld c,
-; CHECK-NEXT:  ld b,
-; CHECK-NEXT:  ex de,hl
+; CHECK:       ld b,#0
+; CHECK-NEXT:  ld l,-2(ix)
+; CHECK-NEXT:  ld h,-1(ix)
+; CHECK-NEXT:  ld sp,hl
 ; CHECK-NEXT:  ld l,c
 ; CHECK-NEXT:  ld h,b
-; CHECK-NEXT:  ld sp,hl
-; CHECK-NEXT:  ex de,hl
-; CHECK:       ret
+; CHECK-NEXT:  ld sp,ix
 entry:
   %save = call ptr @llvm.stacksave.p0()
   %a = alloca i8, i16 %n, align 1

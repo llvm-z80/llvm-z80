@@ -989,10 +989,21 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       }
       // If source is virtual and destination is physical, check for conflicts
       else if (SrcReg.isVirtual() && DstReg.isPhysical()) {
-        const TargetRegisterClass *DstRC;
+        // SP can only be loaded from HL, IX or IY, and IX and IY are
+        // reserved. A register class on a COPY operand doesn't bind the
+        // allocator, which may widen it after a spill and leave the value in
+        // BC, so copy into HL itself: $hl = COPY %src; $sp = COPY $hl.
         if (DstReg == Z80::SP) {
-          DstRC = &Z80::HLIRegClass;
-        } else if (Z80::GR16RegClass.contains(DstReg)) {
+          BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(TargetOpcode::COPY),
+                  Z80::HL)
+              .addReg(SrcReg);
+          MI.getOperand(1).setReg(Z80::HL);
+          if (!MRI.getRegClassOrNull(SrcReg))
+            RBI.constrainGenericRegister(SrcReg, Z80::GR16RegClass, MRI);
+          return true;
+        }
+        const TargetRegisterClass *DstRC;
+        if (Z80::GR16RegClass.contains(DstReg)) {
           DstRC = &Z80::GR16RegClass;
         } else if (Z80::GR8RegClass.contains(DstReg)) {
           DstRC = &Z80::GR8RegClass;

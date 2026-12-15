@@ -2,10 +2,10 @@
 
 ; https://github.com/llvm-z80/llvm-z80/issues/111
 ;
-; A VLA in a loop restores SP on every iteration. The saved SP is in DE, so it
-; goes through HL, which still holds a value the loop needs: the running sum
-; (under __sdcccall(0)) or n (under __sdcccall(1)). HL must be swapped back
-; after LD SP,HL.
+; A VLA in a loop restores SP on every iteration. SP can only be loaded from
+; HL, and HL also holds a value the loop needs: the running sum (under
+; __sdcccall(0)) or n (under __sdcccall(1)). That value must be moved out of HL
+; before the saved SP is loaded into it.
 ;
 ;   unsigned s = 0;
 ;   for (unsigned i = 1; i <= n; i++) {
@@ -17,9 +17,13 @@
 
 define cc128 i16 @vla_loop_sdcccall0(i16 %n) {
 ; CHECK-LABEL: _vla_loop_sdcccall0:
-; CHECK:       ex de,hl
+; CHECK:       add hl,bc
+; CHECK-NOT:   ld {{h|l}},
+; CHECK:       ld -2(ix),l
+; CHECK-NEXT:  ld -1(ix),h
+; CHECK-NEXT:  ld l,-4(ix)
+; CHECK-NEXT:  ld h,-3(ix)
 ; CHECK-NEXT:  ld sp,hl
-; CHECK-NEXT:  ex de,hl
 entry:
   %cmp.not7 = icmp eq i16 %n, 0
   br i1 %cmp.not7, label %exit, label %loop
@@ -46,9 +50,12 @@ loop:
 
 define i16 @vla_loop_sdcccall1(i16 %n) {
 ; CHECK-LABEL: _vla_loop_sdcccall1:
-; CHECK:       ex de,hl
-; CHECK-NEXT:  ld sp,hl
+; CHECK:       add hl,de
 ; CHECK-NEXT:  ex de,hl
+; CHECK-NEXT:  ld l,-2(ix)
+; CHECK-NEXT:  ld h,-1(ix)
+; CHECK-NEXT:  ld sp,hl
+; CHECK-NEXT:  inc bc
 entry:
   %cmp.not7 = icmp eq i16 %n, 0
   br i1 %cmp.not7, label %exit, label %loop
