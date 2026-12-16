@@ -203,13 +203,6 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     case Z80::IY:
       BuildMI(MBB, I, DL, get(Z80::LD_SP_IY));
       return;
-    default:
-      // BC/DE → SP: route through HL (LD HL,src; LD SP,HL)
-      // HL is clobbered, but stackrestore is typically at scope exit
-      // where HL is dead.
-      copyPhysReg(MBB, I, DL, Z80::HL, SrcReg, KillSrc);
-      BuildMI(MBB, I, DL, get(Z80::LD_SP_HL));
-      return;
     }
   }
 
