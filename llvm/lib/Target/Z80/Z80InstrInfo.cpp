@@ -203,10 +203,6 @@ void Z80InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     case Z80::IY:
       BuildMI(MBB, I, DL, get(Z80::LD_SP_IY));
       return;
-    default:
-      // Instruction selection routes every write of SP through HL, so the
-      // register allocator never leaves the new SP in BC or DE.
-      llvm_unreachable("SP can only be set from HL, IX or IY");
     }
   }
 

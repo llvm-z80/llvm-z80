@@ -1,9 +1,9 @@
 // RUN: %cc %s -o %t
-// RUN: %run --expect-result=0x0000 %t
+// RUN: %run --expect-result=0x003F %t
 // UNSUPPORTED: sm83
 
 /* Restoring SP after a VLA must not clobber a live HL (issue #111).
-   Returns 0 when every case is right, otherwise a bit per failure. */
+   Sets one bit per passing check; 0x003F means all passed. */
 
 volatile unsigned g;
 
@@ -53,12 +53,12 @@ __attribute__((noinline, sdcccall(1))) unsigned loop1(unsigned n) {
 int main(void) {
   int r = 0;
   f(5, 0x1230);
-  if (g != (5 ^ 0x1230)) r |= 1;
+  if (g == (5 ^ 0x1230)) r |= 1;
   f(40, 0xA5A5);
-  if (g != (40 ^ 0xA5A5)) r |= 2;
-  if (ret0(10) != 7) r |= 4;
-  if (ret1(10) != 9) r |= 8;
-  if (loop0(20) != 210) r |= 16;
-  if (loop1(20) != 210) r |= 32;
+  if (g == (40 ^ 0xA5A5)) r |= 2;
+  if (ret0(10) == 7) r |= 4;
+  if (ret1(10) == 9) r |= 8;
+  if (loop0(20) == 210) r |= 16;
+  if (loop1(20) == 210) r |= 32;
   return r;
 }
