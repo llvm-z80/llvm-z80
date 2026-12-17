@@ -58,6 +58,11 @@ public:
 
   bool isExpensiveToSpeculativelyExecute(const Instruction *I) const override;
 
+  unsigned getNumberOfRegisters(unsigned ClassID) const override {
+    bool Vector = ClassID == 1;
+    return Vector ? 0 : BaseT::getNumberOfRegisters(ClassID);
+  }
+
   bool areInlineCompatible(const Function *Caller,
                            const Function *Callee) const override;
 };
