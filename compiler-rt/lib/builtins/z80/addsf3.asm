@@ -48,13 +48,11 @@ ___addsf3:
 	ld	ix, #0
 	add	ix, sp
 	; Save first argument
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
+	push	hl		; -1(ix) h, -2(ix) l: nothing is stored below SP,
+	push	de		; an interrupt would overwrite it
 	; Allocate 9 more bytes (-5 to -13)
 	; -13(ix) = round byte (guard/round/sticky for rounding)
-	ld	hl, #-13
+	ld	hl, #-9
 	add	hl, sp
 	ld	sp, hl
 

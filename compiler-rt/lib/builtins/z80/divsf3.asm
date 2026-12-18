@@ -18,11 +18,9 @@ ___divsf3:
 	push	ix
 	ld	ix, #0
 	add	ix, sp
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
-	ld	hl, #-14
+	push	hl		; -1(ix) h, -2(ix) l: nothing is stored below SP,
+	push	de		; an interrupt would overwrite it
+	ld	hl, #-10
 	add	hl, sp
 	ld	sp, hl
 
