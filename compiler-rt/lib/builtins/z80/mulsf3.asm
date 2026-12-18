@@ -146,9 +146,8 @@ __mul_b_up:
 	; Product high half in A:H:L, multiplicand in C:D:E. The multiplier is
 	; taken one byte at a time in B: each step adds the multiplicand when
 	; the low bit of B is set and shifts carry:A:H:L:B right, so after 8
-	; steps B holds that byte of the low half of the product. (The old loop
-	; kept all 6 product bytes in -11..-16(ix): about 4x slower.)
-	; Product: -11..-16(ix), high to low, as before.
+	; steps B holds that byte of the low half of the product.
+	; Product: -11..-16(ix), high to low.
 	ld	-14(ix), l	; multiplier bytes, low one first
 	ld	-15(ix), d
 	ld	-16(ix), e

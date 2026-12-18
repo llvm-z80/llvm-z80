@@ -148,8 +148,6 @@ __div_b_up:
 
 	; --- Calculate exponent ---
 	; result_exp = exp_a - exp_b + 127
-	; (in 16 bits: exp_a - exp_b goes from -254 to 254 and does not fit in
-	; 8 bits; done in 8, 3.4e38 / 0.5 gave 2e-39 instead of inf)
 	ld	l, -6(ix)
 	ld	h, #0
 	ld	e, c		; C still has exp_b
@@ -228,10 +226,9 @@ __div_no_pre:
 	; Quotient: L:D:E (24 bits, shifted left, new bit into E[0])
 	; -7(ix) = overflow flag from remainder shift
 __div_loop_start:
-	; In registers (the old loop kept the remainder in -8..-10(ix) and
-	; compared it twice per bit: about 4x slower). Remainder A:H:L,
-	; divisor C:D:E, overflow of the last remainder shift in the carry.
-	; __div_byte makes 8 quotient bits in B; 3 calls give the 24 bits.
+	; Remainder A:H:L, divisor C:D:E, overflow of the last remainder
+	; shift in the carry. __div_byte makes 8 quotient bits in B; 3 calls
+	; give the 24 bits.
 	ld	h, -9(ix)
 	ld	l, -10(ix)
 	ld	c, -11(ix)
