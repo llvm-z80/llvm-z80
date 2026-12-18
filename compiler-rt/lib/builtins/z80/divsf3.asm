@@ -148,14 +148,14 @@ __div_b_up:
 
 	; --- Calculate exponent ---
 	; result_exp = exp_a - exp_b + 127
-	ld	a, -6(ix)
-	sub	c		; C still has exp_b
-	ld	l, a
+	; (in 16 bits: exp_a - exp_b goes from -254 to 254 and does not fit in
+	; 8 bits; done in 8, 3.4e38 / 0.5 gave 2e-39 instead of inf)
+	ld	l, -6(ix)
 	ld	h, #0
-	bit	7, a
-	jr	z, __div_exp_pos
-	ld	h, #0xFF	; sign-extend negative
-__div_exp_pos:
+	ld	e, c		; C still has exp_b
+	ld	d, h
+	or	a
+	sbc	hl, de		; HL = exp_a - exp_b
 	ld	de, #127
 	add	hl, de		; HL = exp_a - exp_b + 127
 	bit	7, h
