@@ -142,46 +142,35 @@ __mul_b_up:
 	ld	e, 4(ix)
 	ld	-7(ix), c	; exp_b
 
-	; --- 24×24 multiply → 48-bit product ---
-	; Multiplier: L:D:E, shifted right each iteration
-	; Multiplicand: -8..-10(ix), added to product[47:24]
-	; Product: -11..-16(ix) (6 bytes)
+	; --- 24x24 multiply -> 48-bit product, in registers ---
+	; Product high half in A:H:L, multiplicand in C:D:E. The multiplier is
+	; taken one byte at a time in B: each step adds the multiplicand when
+	; the low bit of B is set and shifts carry:A:H:L:B right, so after 8
+	; steps B holds that byte of the low half of the product. (The old loop
+	; kept all 6 product bytes in -11..-16(ix): about 4x slower.)
+	; Product: -11..-16(ix), high to low, as before.
+	ld	-14(ix), l	; multiplier bytes, low one first
+	ld	-15(ix), d
+	ld	-16(ix), e
+	ld	c, -8(ix)	; multiplicand
+	ld	d, -9(ix)
+	ld	e, -10(ix)
 	xor	a
-	ld	-11(ix), a
-	ld	-12(ix), a
-	ld	-13(ix), a
-	ld	-14(ix), a
-	ld	-15(ix), a
-	ld	-16(ix), a
-	ld	b, #24
-__mul_lp:
-	; Shift multiplier right, LSB → carry
-	srl	l
-	rr	d
-	rr	e
-	jr	nc, __mul_noadd
-	; Add multiplicand to product[47:24]
-	ld	a, -13(ix)
-	add	a, -10(ix)
-	ld	-13(ix), a
-	ld	a, -12(ix)
-	adc	a, -9(ix)
-	ld	-12(ix), a
-	ld	a, -11(ix)
-	adc	a, -8(ix)
-	ld	-11(ix), a
-	jr	__mul_shift
-__mul_noadd:
-	or	a		; clear carry
-__mul_shift:
-	; Shift 48-bit product right, carry into MSB
-	rr	-11(ix)
-	rr	-12(ix)
-	rr	-13(ix)
-	rr	-14(ix)
-	rr	-15(ix)
-	rr	-16(ix)
-	djnz	__mul_lp
+	ld	h, a
+	ld	l, a
+	ld	b, -16(ix)
+	call	__mul_byte
+	ld	-16(ix), b	; product[7:0]
+	ld	b, -15(ix)
+	call	__mul_byte
+	ld	-15(ix), b	; product[15:8]
+	ld	b, -14(ix)
+	call	__mul_byte
+	ld	-14(ix), b	; product[23:16]
+	ld	-11(ix), a	; product[47:24]
+	ld	-12(ix), h
+	ld	-13(ix), l
+	ld	b, #0
 
 	; --- Calculate exponent ---
 	; result_exp = exp_a + exp_b - 127
@@ -414,3 +403,103 @@ __mul_zero:
 	ld	d, l
 	ld	e, l
 	jr	__mul_done
+
+; __mul_byte: 8 steps of the multiply (see above)
+__mul_byte:
+	bit	0, b
+	jr	z, __mb_n0
+	add	hl, de
+	adc	a, c
+	jr	__mb_s0
+__mb_n0:
+	or	a
+__mb_s0:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n1
+	add	hl, de
+	adc	a, c
+	jr	__mb_s1
+__mb_n1:
+	or	a
+__mb_s1:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n2
+	add	hl, de
+	adc	a, c
+	jr	__mb_s2
+__mb_n2:
+	or	a
+__mb_s2:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n3
+	add	hl, de
+	adc	a, c
+	jr	__mb_s3
+__mb_n3:
+	or	a
+__mb_s3:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n4
+	add	hl, de
+	adc	a, c
+	jr	__mb_s4
+__mb_n4:
+	or	a
+__mb_s4:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n5
+	add	hl, de
+	adc	a, c
+	jr	__mb_s5
+__mb_n5:
+	or	a
+__mb_s5:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n6
+	add	hl, de
+	adc	a, c
+	jr	__mb_s6
+__mb_n6:
+	or	a
+__mb_s6:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	bit	0, b
+	jr	z, __mb_n7
+	add	hl, de
+	adc	a, c
+	jr	__mb_s7
+__mb_n7:
+	or	a
+__mb_s7:
+	rra
+	rr	h
+	rr	l
+	rr	b
+	ret
