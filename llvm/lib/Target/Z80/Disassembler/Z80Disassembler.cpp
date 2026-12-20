@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
+#include "TargetInfo/Z80TargetInfo.h"
 #include "Z80.h"
 #include "Z80Subtarget.h"
 

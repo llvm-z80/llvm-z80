@@ -38,6 +38,7 @@
 #include "llvm/Transforms/Utils.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
+#include "TargetInfo/Z80TargetInfo.h"
 #include "Z80.h"
 #include "Z80AccumulatorCopies.h"
 #include "Z80BranchCleanup.h"
@@ -111,10 +112,10 @@ Z80TargetMachine::Z80TargetMachine(const Target &T, const Triple &TT,
                                    std::optional<CodeModel::Model> CM,
                                    CodeGenOptLevel OL, bool JIT)
     : CodeGenTargetMachineImpl(T, TT.computeDataLayout(), TT,
-                               selectZ80CPU(CPU, TT), FS, Options,
+                               Z80_MC::selectZ80CPU(CPU, TT), FS, Options,
                                Reloc::Static,
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
-      SubTarget(TT, selectZ80CPU(CPU, TT), FS, *this) {
+      SubTarget(TT, Z80_MC::selectZ80CPU(CPU, TT), FS, *this) {
   this->TLOF = std::make_unique<Z80TargetObjectFile>();
 
   initAsmInfo();
@@ -139,9 +140,9 @@ Z80TargetMachine::getSubtargetImpl(const Function &F) const {
   Attribute CPUAttr = F.getFnAttribute("target-cpu");
   Attribute FSAttr = F.getFnAttribute("target-features");
 
-  auto CPU = selectZ80CPU(CPUAttr.isValid() ? CPUAttr.getValueAsString()
-                                            : StringRef(TargetCPU),
-                          TargetTriple)
+  auto CPU = Z80_MC::selectZ80CPU(CPUAttr.isValid() ? CPUAttr.getValueAsString()
+                                                    : StringRef(TargetCPU),
+                                  TargetTriple)
                  .str();
   auto FS = FSAttr.isValid() ? FSAttr.getValueAsString().str() : TargetFS;
 

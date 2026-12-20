@@ -32,9 +32,11 @@ def FeatureUndocumented
 // The Z80 backend uses the term "Static Frame" to describe this feature.
 def FeatureStaticFrame
     : SubtargetFeature<"static-frame", "StaticFrame", "true",
-                       "Allow function frames to reside in a static section">;
+                       "Allow function frames to reside in a static section",
+                       [], InlineIgnore>;
 
 // Inline-expand 16-bit runtime library calls
 def FeatureInlineI16Runtime
     : SubtargetFeature<"inline-i16-runtime", "InlineI16Runtime", "true",
-                       "Inline-expand 16-bit runtime library calls">;
+                       "Inline-expand 16-bit runtime library calls",
+                       [], InlineIgnore>;

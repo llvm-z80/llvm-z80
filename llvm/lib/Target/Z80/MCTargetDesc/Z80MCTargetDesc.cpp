@@ -1,13 +1,14 @@
-//===-- Z80MCTargetDesc.cpp - Z80 Target Descriptions ---------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file provides Z80 specific target descriptions.
-//
+///
+/// \file
+/// This file provides Z80 specific target descriptions.
+///
 //===----------------------------------------------------------------------===//
 
 #include "Z80MCTargetDesc.h"
@@ -17,16 +18,13 @@
 #include "Z80MCELFStreamer.h"
 #include "Z80MCInstrAnalysis.h"
 #include "Z80TargetStreamer.h"
-
-#include "llvm/BinaryFormat/ELF.h"
-#include "llvm/MC/MCAsmBackend.h"
-#include "llvm/MC/MCCodeEmitter.h"
-#include "llvm/MC/MCELFStreamer.h"
+#include "llvm/MC/MCDwarf.h"
 #include "llvm/MC/MCInstrAnalysis.h"
 #include "llvm/MC/MCInstrInfo.h"
 #include "llvm/MC/MCRegisterInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
+#include "llvm/Support/Compiler.h"
 
 #define GET_INSTRINFO_MC_DESC
 #include "Z80GenInstrInfo.inc"
@@ -48,12 +46,13 @@ MCInstrInfo *llvm::createZ80MCInstrInfo() {
 
 static MCRegisterInfo *createZ80MCRegisterInfo(const Triple &TT) {
   MCRegisterInfo *X = new MCRegisterInfo();
-  InitZ80MCRegisterInfo(X, 0);
+  InitZ80MCRegisterInfo(X, Z80::PC);
 
   return X;
 }
 
-StringRef llvm::selectZ80CPU(StringRef CPU, const Triple &TT) {
+/// Select the Z80 CPU for the given triple and cpu name.
+StringRef Z80_MC::selectZ80CPU(StringRef CPU, const Triple &TT) {
   if (CPU.empty() || CPU == "generic")
     return TT.getArch() == Triple::sm83 ? "sm83" : "z80";
   return CPU;
@@ -61,26 +60,40 @@ StringRef llvm::selectZ80CPU(StringRef CPU, const Triple &TT) {
 
 static MCSubtargetInfo *createZ80MCSubtargetInfo(const Triple &TT,
                                                  StringRef CPU, StringRef FS) {
-  CPU = selectZ80CPU(CPU, TT);
-  return createZ80MCSubtargetInfoImpl(TT, CPU, /*TuneCPU*/ CPU, FS);
+  CPU = Z80_MC::selectZ80CPU(CPU, TT);
+  return createZ80MCSubtargetInfoImpl(TT, CPU, /*TuneCPU=*/CPU, FS);
 }
 
 static MCAsmInfo *createZ80MCAsmInfo(const MCRegisterInfo &MRI,
                                      const Triple &TT,
                                      const MCTargetOptions &Options) {
-  if (Z80AsmFormat.getNumOccurrences() && Z80AsmFormat == Z80AsmFormat_Z88DK)
-    return new Z80MCAsmInfoZ88DK(TT, Options);
-
-  bool UseSDASZ80 = TT.getEnvironment() == Triple::SDCC;
+  Z80AsmFormatTy Format = TT.getEnvironment() == Triple::SDCC
+                              ? Z80AsmFormat_SDASZ80
+                              : Z80AsmFormat_ELF;
   if (Z80AsmFormat.getNumOccurrences())
-    UseSDASZ80 = Z80AsmFormat == Z80AsmFormat_SDASZ80;
+    Format = Z80AsmFormat;
 
-  if (UseSDASZ80)
-    return new Z80MCAsmInfoSDCC(TT, Options);
-  return new Z80MCAsmInfo(TT, Options);
+  MCAsmInfo *MAI = nullptr;
+  switch (Format) {
+  case Z80AsmFormat_ELF:
+    MAI = new Z80MCAsmInfo(TT, Options);
+    break;
+  case Z80AsmFormat_SDASZ80:
+    MAI = new Z80MCAsmInfoSDCC(TT, Options);
+    break;
+  case Z80AsmFormat_Z88DK:
+    MAI = new Z80MCAsmInfoZ88DK(TT, Options);
+    break;
+  }
+
+  MAI->addInitialFrameState(MCCFIInstruction::cfiDefCfa(
+      nullptr, MRI.getDwarfRegNum(Z80::SP, true), 2));
+  MAI->addInitialFrameState(MCCFIInstruction::createOffset(
+      nullptr, MRI.getDwarfRegNum(Z80::PC, true), -2));
+  return MAI;
 }
 
-static MCInstPrinter *createZ80MCInstPrinter(const Triple &T,
+static MCInstPrinter *createZ80MCInstPrinter(const Triple &TT,
                                              unsigned SyntaxVariant,
                                              const MCAsmInfo &MAI,
                                              const MCInstrInfo &MII,
@@ -92,35 +105,40 @@ static MCInstPrinter *createZ80MCInstPrinter(const Triple &T,
   return nullptr;
 }
 
+static MCInstrAnalysis *createZ80MCInstrAnalysis(const MCInstrInfo *Info) {
+  return new Z80MCInstrAnalysis(Info);
+}
+
 static MCTargetStreamer *
 createZ80ObjectTargetStreamer(MCStreamer &S, const MCSubtargetInfo &STI) {
   return new Z80TargetELFStreamer(S, STI);
 }
 
-static MCTargetStreamer *createMCAsmTargetStreamer(MCStreamer &S,
-                                                   formatted_raw_ostream &OS,
-                                                   MCInstPrinter *InstPrint) {
+static MCTargetStreamer *createZ80AsmTargetStreamer(MCStreamer &S,
+                                                    formatted_raw_ostream &OS,
+                                                    MCInstPrinter *InstPrint) {
   return new Z80TargetAsmStreamer(S, OS);
 }
 
-static MCInstrAnalysis *createZ80MCInstrAnalysis(const MCInstrInfo *Info) {
-  return new Z80MCInstrAnalysis(Info);
+static MCTargetStreamer *createZ80NullTargetStreamer(MCStreamer &S) {
+  return new Z80TargetStreamer(S);
 }
 
-extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80TargetMC() {
-  // Register MC components for both Z80 and SM83 targets.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80TargetMC() {
   for (Target *T : {&getTheZ80Target(), &getTheSM83Target()}) {
-    RegisterMCAsmInfoFn X(*T, createZ80MCAsmInfo);
     TargetRegistry::RegisterMCInstrInfo(*T, createZ80MCInstrInfo);
     TargetRegistry::RegisterMCRegInfo(*T, createZ80MCRegisterInfo);
     TargetRegistry::RegisterMCSubtargetInfo(*T, createZ80MCSubtargetInfo);
+    TargetRegistry::RegisterMCAsmInfo(*T, createZ80MCAsmInfo);
     TargetRegistry::RegisterMCInstPrinter(*T, createZ80MCInstPrinter);
     TargetRegistry::RegisterMCInstrAnalysis(*T, createZ80MCInstrAnalysis);
     TargetRegistry::RegisterMCCodeEmitter(*T, createZ80MCCodeEmitter);
+    TargetRegistry::RegisterMCAsmBackend(*T, createZ80AsmBackend);
     TargetRegistry::RegisterELFStreamer(*T, createZ80MCELFStreamer);
     TargetRegistry::RegisterObjectTargetStreamer(*T,
                                                  createZ80ObjectTargetStreamer);
-    TargetRegistry::RegisterAsmTargetStreamer(*T, createMCAsmTargetStreamer);
-    TargetRegistry::RegisterMCAsmBackend(*T, createZ80AsmBackend);
+    TargetRegistry::RegisterAsmTargetStreamer(*T, createZ80AsmTargetStreamer);
+    TargetRegistry::RegisterNullTargetStreamer(*T, createZ80NullTargetStreamer);
   }
 }

@@ -11,11 +11,9 @@ ___divsf3_fast:
 	push	ix
 	ld	ix, #0
 	add	ix, sp
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
-	ld	hl, #-14
+	push	hl		; -1(ix) h, -2(ix) l: nothing is stored below SP,
+	push	de		; an interrupt would overwrite it
+	ld	hl, #-10
 	add	hl, sp
 	ld	sp, hl
 	ld	a, -1(ix)
@@ -40,11 +38,9 @@ ___divsf3:
 	push	ix
 	ld	ix, #0
 	add	ix, sp
-	ld	-1(ix), h
-	ld	-2(ix), l
-	ld	-3(ix), d
-	ld	-4(ix), e
-	ld	hl, #-14
+	push	hl		; -1(ix) h, -2(ix) l: nothing is stored below SP,
+	push	de		; an interrupt would overwrite it
+	ld	hl, #-10
 	add	hl, sp
 	ld	sp, hl
 
@@ -173,14 +169,12 @@ __div_b_up:
 
 	; --- Calculate exponent ---
 	; result_exp = exp_a - exp_b + 127
-	ld	a, -6(ix)
-	sub	c		; C still has exp_b
-	ld	l, a
+	ld	l, -6(ix)
 	ld	h, #0
-	bit	7, a
-	jr	z, __div_exp_pos
-	ld	h, #0xFF	; sign-extend negative
-__div_exp_pos:
+	ld	e, c		; C still has exp_b
+	ld	d, h
+	or	a
+	sbc	hl, de		; HL = exp_a - exp_b
 	ld	de, #127
 	add	hl, de		; HL = exp_a - exp_b + 127
 	bit	7, h
@@ -253,51 +247,33 @@ __div_no_pre:
 	; Quotient: L:D:E (24 bits, shifted left, new bit into E[0])
 	; -7(ix) = overflow flag from remainder shift
 __div_loop_start:
-	ld	l, #0
-	ld	d, l
-	ld	e, l
-	ld	b, #24
-__div_lp:
-	; Check overflow flag from previous remainder shift
+	; Remainder A:H:L, divisor C:D:E, overflow of the last remainder
+	; shift in the carry. __div_byte makes 8 quotient bits in B; 3 calls
+	; give the 24 bits.
+	ld	h, -9(ix)
+	ld	l, -10(ix)
+	ld	c, -11(ix)
+	ld	d, -12(ix)
+	ld	e, -13(ix)
 	ld	a, -7(ix)
-	or	a
-	jr	nz, __div_do_sub	; carry was set → remainder >= divisor
-	; Compare remainder >= divisor (non-destructive)
-	ld	a, -10(ix)
-	sub	-13(ix)
-	ld	a, -9(ix)
-	sbc	a, -12(ix)
+	rra			; overflow flag -> carry
 	ld	a, -8(ix)
-	sbc	a, -11(ix)
-	jr	c, __div_no_sub
-__div_do_sub:
-	; Remainder >= divisor: subtract and set quotient bit
-	ld	a, -10(ix)
-	sub	-13(ix)
-	ld	-10(ix), a
-	ld	a, -9(ix)
-	sbc	a, -12(ix)
-	ld	-9(ix), a
-	ld	a, -8(ix)
-	sbc	a, -11(ix)
-	ld	-8(ix), a
-	scf			; quotient bit = 1
-	jr	__div_q_shift
-__div_no_sub:
-	or	a		; clear carry (quotient bit = 0)
-__div_q_shift:
-	; Shift quotient left, carry → E[0]
-	rl	e
-	rl	d
-	rl	l
-	; Shift remainder left, save carry in overflow flag
-	sla	-10(ix)
-	rl	-9(ix)
-	rl	-8(ix)
-	ld	a, #0		; don't use xor a — it clears carry!
+	call	__div_byte
+	push	bc		; quotient[23:16]
+	call	__div_byte
+	push	bc		; quotient[15:8]
+	call	__div_byte	; quotient[7:0] in B
+	ld	-8(ix), a	; remainder and overflow back to the frame
+	ld	-9(ix), h
+	ld	-10(ix), l
+	ld	a, #0		; keeps the carry
 	adc	a, #0
-	ld	-7(ix), a	; 1 if carry out, 0 otherwise
-	djnz	__div_lp
+	ld	-7(ix), a
+	ld	e, b
+	pop	bc
+	ld	d, b
+	pop	bc
+	ld	l, b
 
 	; --- After 24 iterations ---
 	; L:D:E = 24-bit quotient with MSB at L[7] (guaranteed by pre-normalization)
@@ -444,3 +420,167 @@ __div_zero:
 	ld	d, l
 	ld	e, l
 	jr	__div_done
+
+; __div_byte: 8 steps of the division (see above)
+__div_byte:
+	jr	c, __db_s0	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r0
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q0
+__db_s0:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q0
+__db_r0:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q0:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s1	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r1
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q1
+__db_s1:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q1
+__db_r1:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q1:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s2	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r2
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q2
+__db_s2:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q2
+__db_r2:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q2:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s3	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r3
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q3
+__db_s3:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q3
+__db_r3:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q3:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s4	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r4
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q4
+__db_s4:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q4
+__db_r4:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q4:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s5	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r5
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q5
+__db_s5:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q5
+__db_r5:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q5:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s6	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r6
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q6
+__db_s6:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q6
+__db_r6:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q6:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	jr	c, __db_s7	; overflow: remainder > divisor
+	sbc	hl, de		; (carry is 0 here)
+	sbc	a, c
+	jr	c, __db_r7
+	scf			; remainder >= divisor: quotient bit 1
+	jr	__db_q7
+__db_s7:
+	or	a
+	sbc	hl, de
+	sbc	a, c
+	scf
+	jr	__db_q7
+__db_r7:
+	add	hl, de		; restore, quotient bit 0
+	adc	a, c
+	or	a
+__db_q7:
+	rl	b
+	add	hl, hl		; remainder << 1, overflow -> carry
+	rla
+	ret
