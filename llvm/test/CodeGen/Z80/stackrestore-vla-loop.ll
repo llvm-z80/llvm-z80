@@ -15,7 +15,7 @@
 ;   }
 ;   return s;
 
-define cc128 i16 @vla_loop_sdcccall0(i16 %n) {
+define cc241 i16 @vla_loop_sdcccall0(i16 %n) {
 ; CHECK-LABEL: _vla_loop_sdcccall0:
 ; CHECK:       add hl,bc
 ; CHECK-NOT:   ld {{h|l}},

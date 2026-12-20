@@ -19,6 +19,7 @@
 #include "llvm/CodeGen/FunctionLoweringInfo.h"
 #include "llvm/CodeGen/GlobalISel/CallLowering.h"
 #include "llvm/CodeGen/Register.h"
+#include "llvm/TargetParser/Triple.h"
 
 namespace llvm {
 
@@ -108,13 +109,38 @@ struct Z80CCAxes {
   }
 };
 
+/// A calling convention resolved by getZ80CC.
+/// An unresolved CallingConv::C decodes to the wrong convention in the z88dk
+/// environment. So the decoding helpers take only this type.
+class Z80CC {
+  CallingConv::ID ID;
+  explicit Z80CC(CallingConv::ID ID) : ID(ID) {}
+  friend Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT, bool IsVarArg,
+                        bool IsMain);
+
+public:
+  CallingConv::ID id() const { return ID; }
+};
+
+/// Resolve CallingConv::C in the z88dk environment.
+/// Variadic functions and main use __sdcccall(0). Other functions use __smallc.
+inline Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT, bool IsVarArg,
+                      bool IsMain) {
+  if (CC != CallingConv::C || TT.getEnvironment() != Triple::Z88DK)
+    return Z80CC(CC);
+  return Z80CC(IsVarArg || IsMain ? CallingConv::Z80_SDCCCall0
+                                  : CallingConv::Z80_SmallC);
+}
+
 /// Decode \p CC into its base and modifiers.  This is the only place that
 /// knows which convention is built from what; everything else asks the axes.
-/// Any convention outside the set, meaning CallingConv::C (SDCC
-/// __sdcccall(1)), decodes to the plain default.
-inline Z80CCAxes decodeZ80CC(CallingConv::ID CC) {
+/// CallingConv::C and conventions outside the set decode to __sdcccall(1).
+inline Z80CCAxes decodeZ80CC(Z80CC CC) {
   Z80CCAxes Axes;
-  switch (CC) {
+  switch (CC.id()) {
+  case CallingConv::Z80_SDCCCall1:
+    Axes.Base = Z80CCBase::SDCCCall1;
+    break;
   case CallingConv::Z80_SDCCCall0:
     Axes.Base = Z80CCBase::SDCCCall0;
     break;
@@ -124,10 +150,7 @@ inline Z80CCAxes decodeZ80CC(CallingConv::ID CC) {
   case CallingConv::Z80_Z88dkFastCall:
     Axes.Base = Z80CCBase::Z88dkFastCall;
     break;
-  case CallingConv::Z80_Builtin:
-    Axes.Base = Z80CCBase::Builtin;
-    break;
-  case CallingConv::Z80_Z88dkCallee:
+  case CallingConv::Z80_SDCCCall1Callee:
     Axes.ForcedCalleeCleanup = true;
     break;
   case CallingConv::Z80_SDCCCall0Callee:
@@ -137,6 +160,9 @@ inline Z80CCAxes decodeZ80CC(CallingConv::ID CC) {
   case CallingConv::Z80_SmallCCallee:
     Axes.Base = Z80CCBase::SmallC;
     Axes.ForcedCalleeCleanup = true;
+    break;
+  case CallingConv::Z80_Builtin:
+    Axes.Base = Z80CCBase::Builtin;
     break;
   default:
     break;
@@ -155,7 +181,7 @@ protected:
   /// __sdcccall(1) shares one set: the stack ones only ever read its return
   /// registers, and __z88dk_fastcall additionally passes its sole argument in
   /// them.
-  const CallingConvRegs &getRegsForCC(CallingConv::ID CC) const {
+  const CallingConvRegs &getRegsForCC(Z80CC CC) const {
     return decodeZ80CC(CC).usesZ88dkRegs() ? CCRegs0 : CCRegs;
   }
 
@@ -166,8 +192,8 @@ protected:
                                          unsigned StackArgBytes) const;
 
   /// The registers a function of convention \p CC returns \p RetTy in.
-  SmallVector<Register, 2> getResultRegs(const MachineFunction &MF,
-                                         CallingConv::ID CC, Type *RetTy) const;
+  SmallVector<Register, 2> getResultRegs(const MachineFunction &MF, Z80CC CC,
+                                         Type *RetTy) const;
 
 public:
   Z80CallLoweringCommon(const TargetLowering *TL, CallingConvRegs Regs,

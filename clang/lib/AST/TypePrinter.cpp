@@ -1194,6 +1194,9 @@ void TypePrinter::printFunctionAfter(const FunctionType::ExtInfo &Info,
       CC_VLS_CASE(32768)
       CC_VLS_CASE(65536)
 #undef CC_VLS_CASE
+    case CC_Z80SDCCCall1:
+      OS << " __attribute__((sdcccall(1)))";
+      break;
     case CC_Z80SDCCCall0:
       OS << " __attribute__((sdcccall(0)))";
       break;
@@ -1203,7 +1206,7 @@ void TypePrinter::printFunctionAfter(const FunctionType::ExtInfo &Info,
     case CC_Z80Z88dkFastCall:
       OS << " __attribute__((z88dk_fastcall))";
       break;
-    case CC_Z80Z88dkCallee:
+    case CC_Z80SDCCCall1Callee:
       OS << " __attribute__((z88dk_callee))";
       break;
     case CC_Z80SDCCCall0Callee:

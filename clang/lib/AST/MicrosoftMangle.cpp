@@ -3438,10 +3438,11 @@ void MicrosoftCXXNameMangler::mangleCallingConvention(CallingConv CC,
       else
         Out << "w";
       return;
+    case CC_Z80SDCCCall1:
     case CC_Z80SDCCCall0:
-    case CC_Z80Z88dkFastCall:
-    case CC_Z80Z88dkCallee:
     case CC_Z80SmallC:
+    case CC_Z80Z88dkFastCall:
+    case CC_Z80SDCCCall1Callee:
     case CC_Z80SDCCCall0Callee:
     case CC_Z80SmallCCallee:
       Out << 'A'; // Z80 doesn't use MSVC mangling; use default
