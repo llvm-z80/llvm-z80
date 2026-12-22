@@ -46,14 +46,64 @@ using namespace llvm;
 // Determines whether an argument goes in a register or on the stack.
 namespace {
 
-/// A physical register holds a whole byte, so an i1 cannot be copied into or
+/// The width of the registers that carry a \p BitWidth value into or out of its
+/// location: one byte, or whole 16-bit words.
+static unsigned getLocWidth(unsigned BitWidth) {
+  return BitWidth <= 8 ? 8 : alignTo(BitWidth, 16);
+}
+
+/// A register holds whole bytes, so an i1 or an i11 cannot be copied into or
 /// out of one directly. Widen on the way in, narrow on the way out.
-static Register widenToPhysRegWidth(MachineIRBuilder &MIRBuilder,
-                                    MachineRegisterInfo &MRI, Register VReg) {
+///
+/// \p ExtOpc says what the bits above the value hold.
+static Register widenToLocWidth(MachineIRBuilder &MIRBuilder,
+                                MachineRegisterInfo &MRI, Register VReg,
+                                unsigned ExtOpc) {
   LLT Ty = MRI.getType(VReg);
-  if (!Ty.isScalar() || Ty.getSizeInBits() >= 8)
+  if (!Ty.isScalar())
     return VReg;
-  return MIRBuilder.buildZExt(LLT::scalar(8), VReg).getReg(0);
+  unsigned BitWidth = Ty.getSizeInBits();
+  unsigned LocWidth = getLocWidth(BitWidth);
+  if (BitWidth == LocWidth)
+    return VReg;
+  return MIRBuilder.buildInstr(ExtOpc, {LLT::scalar(LocWidth)}, {VReg})
+      .getReg(0);
+}
+
+/// How the sender fills the bits between a \p BitWidth value and the end of its
+/// last byte. A value below a byte is zero-extended without an attribute, since
+/// a bool in a register is 0 or 1.
+static unsigned getExtOpcode(unsigned BitWidth, bool IsSExt, bool IsZExt) {
+  if (BitWidth % 8 == 0)
+    return TargetOpcode::G_ANYEXT;
+  if (IsSExt)
+    return TargetOpcode::G_SEXT;
+  return IsZExt || BitWidth < 8 ? TargetOpcode::G_ZEXT : TargetOpcode::G_ANYEXT;
+}
+
+/// Return the register to fill from the location of \p VReg. It is \p VReg, or
+/// a wider register that still has to be truncated into \p VReg.
+/// copyFromPhysReg narrows a value below a byte itself.
+static Register getLocReg(MachineRegisterInfo &MRI, Register VReg) {
+  LLT Ty = MRI.getType(VReg);
+  if (!Ty.isScalar() || Ty.getSizeInBits() <= 8 ||
+      Ty.getSizeInBits() == getLocWidth(Ty.getSizeInBits()))
+    return VReg;
+  return MRI.createGenericVirtualRegister(
+      LLT::scalar(getLocWidth(Ty.getSizeInBits())));
+}
+
+/// Return the location that \p Reg was truncated from, if \p Reg has the form
+/// of an argument that arrived in a wider location.
+static Register getTruncatedLoc(const MachineRegisterInfo &MRI, Register Reg) {
+  const MachineInstr *Def = MRI.getVRegDef(Reg);
+  LLT Ty = MRI.getType(Reg);
+  if (!Def || Def->getOpcode() != TargetOpcode::G_TRUNC || !Ty.isScalar())
+    return Register();
+  Register LocReg = Def->getOperand(1).getReg();
+  if (MRI.getType(LocReg) != LLT::scalar(getLocWidth(Ty.getSizeInBits())))
+    return Register();
+  return LocReg;
 }
 
 /// INC SP leaves the F byte below the stack.
@@ -150,11 +200,12 @@ static bool isCalleeCleanup(bool IsVarArg, Type *RetTy, Type *FirstArgTy,
 }
 /// Bytes an argument of \p BitWidth occupies in the stack frame.
 /// __sdcccall(0) packs an i8 into a single byte, for which SDCC emits
-/// `push af; inc sp`; __smallc gives every argument a full 2-byte slot.  Get
-/// this wrong and every argument past the first narrow one shifts.
+/// `push af; inc sp`; __smallc gives such a byte a full 2-byte slot.  Get this
+/// wrong and every argument past the first narrow one shifts.
+/// Anything wider takes its own bytes, so an i24 takes 3 and an i40 takes 5.
 static unsigned stackSlotBytes(unsigned BitWidth, const Z80CCAxes &Axes) {
   unsigned Bytes = (BitWidth + 7) / 8;
-  return Axes.isLeftToRight() ? alignTo(Bytes, 2u) : Bytes;
+  return Axes.isLeftToRight() ? std::max(Bytes, 2u) : Bytes;
 }
 
 enum FirstArgKind { FIRST_NONE, FIRST_I8, FIRST_I16, FIRST_I32 };
@@ -236,7 +287,7 @@ static ArgAssignment classifyArgFastCall(const CallingConvRegs &Regs,
     Result = {true, Regs.First_I8, Register(), FIRST_I8};
   else if (BitWidth <= 16)
     Result = {true, Regs.First_I16, Register(), FIRST_I16};
-  else if (BitWidth <= 32)
+  else if (BitWidth > 24 && BitWidth <= 32)
     Result = {true, Regs.First_I32_Hi, Regs.First_I32_Lo, FIRST_I32};
   if (Result.InReg)
     RegParamCount++;
@@ -245,6 +296,7 @@ static ArgAssignment classifyArgFastCall(const CallingConvRegs &Regs,
 
 /// Classify a single argument based on current register state.
 /// Uses CallingConvRegs to look up the correct physical registers.
+/// SDCC passes 3 bytes on the stack, although it returns them in registers.
 ArgAssignment classifyArg(const CallingConvRegs &Regs, unsigned &RegParamCount,
                           FirstArgKind &FirstKind, unsigned BitWidth,
                           bool IsVarArg, CallingConv::ID CC = CallingConv::C) {
@@ -271,7 +323,7 @@ ArgAssignment classifyArg(const CallingConvRegs &Regs, unsigned &RegParamCount,
       Result = {true, Z80::A, Register(), FIRST_I8};
     } else if (BitWidth <= 16) {
       Result = {true, Regs.First_I16, Register(), FIRST_I16};
-    } else if (BitWidth <= 32) {
+    } else if (BitWidth > 24 && BitWidth <= 32) {
       Result = {true, Regs.First_I32_Hi, Regs.First_I32_Lo, FIRST_I32};
     }
     if (Result.InReg)
@@ -675,11 +727,14 @@ bool Z80CallLoweringCommon::lowerReturn(MachineIRBuilder &MIRBuilder,
   if (BitWidth == 0)
     BitWidth = 16; // Pointers
 
-  Register Ret0 = vectorToInt(MIRBuilder, MRI, VRegs[0]);
+  const Function &F = MF.getFunction();
+  Register Ret0 =
+      widenToLocWidth(MIRBuilder, MRI, vectorToInt(MIRBuilder, MRI, VRegs[0]),
+                      getExtOpcode(BitWidth, F.hasRetAttribute(Attribute::SExt),
+                                   F.hasRetAttribute(Attribute::ZExt)));
 
   if (BitWidth <= 8) {
-    MIRBuilder.buildCopy(Regs.Ret_I8,
-                         widenToPhysRegWidth(MIRBuilder, MRI, Ret0));
+    MIRBuilder.buildCopy(Regs.Ret_I8, Ret0);
     emitRet({{Regs.Ret_I8, RegState::Implicit}});
   } else if (BitWidth <= 16) {
     MIRBuilder.buildCopy(Regs.Ret_I16, Ret0);
@@ -846,6 +901,8 @@ bool Z80CallLoweringCommon::lowerFormalArguments(
   // Vector arguments arrive as their integer image; the bitcasts back are
   // emitted after the loop, once every fill is in place.
   SmallVector<std::pair<Register, Register>, 2> VecArgCasts;
+  // So are the truncations of arguments that arrive in a wider location.
+  SmallVector<std::pair<Register, Register>, 2> ArgTruncs;
 
   unsigned ArgIdx = 0;
   for (const Argument &Arg : F.args()) {
@@ -909,6 +966,11 @@ bool Z80CallLoweringCommon::lowerFormalArguments(
     if (BitWidth == 0)
       BitWidth = 16; // Pointers
 
+    Register ArgReg = VReg;
+    VReg = getLocReg(MRI, ArgReg);
+    if (VReg != ArgReg)
+      ArgTruncs.push_back({ArgReg, VReg});
+
     unsigned ByteWidth = stackSlotBytes(BitWidth, decodeZ80CC(CC));
 
     ArgAssignment Assign =
@@ -938,59 +1000,59 @@ bool Z80CallLoweringCommon::lowerFormalArguments(
       // eliminateFrameIndex will resolve to IX+d (hasFP) or SP-relative.
       HasStackArgs = true;
 
+      // The legalizer takes the bits above an i3 in memory for zeros, so load
+      // the whole byte of a sign-extended one.
+      if (BitWidth < 8 && Arg.hasAttribute(Attribute::SExt)) {
+        VReg = MRI.createGenericVirtualRegister(LLT::scalar(8));
+        ArgTruncs.push_back({ArgReg, VReg});
+      }
+
+      // Record how the caller filled the bits above the value. A tail call that
+      // forwards the slot checks it.
+      const unsigned ExtOpc =
+          getExtOpcode(BitWidth, Arg.hasAttribute(Attribute::SExt),
+                       Arg.hasAttribute(Attribute::ZExt));
+      auto createSlot = [&](unsigned Size, int64_t Offset) {
+        int FI = MFI.CreateFixedObject(Size, Offset, /*IsImmutable=*/true);
+        MFI.setObjectZExt(FI, ExtOpc == TargetOpcode::G_ZEXT);
+        MFI.setObjectSExt(FI, ExtOpc == TargetOpcode::G_SEXT);
+        return FI;
+      };
+
       if (BitWidth <= 16) {
-        int FI = MFI.CreateFixedObject(ByteWidth, frameOff(ByteWidth), true);
+        int FI = createSlot(ByteWidth, frameOff(ByteWidth));
         auto Addr = MIRBuilder.buildFrameIndex(LLT::pointer(0, 16), FI);
         auto *MMO = MF.getMachineMemOperand(
             MachinePointerInfo::getFixedStack(MF, FI),
-            MachineMemOperand::MOLoad, LLT::scalar(BitWidth), Align(1));
+            MachineMemOperand::MOLoad,
+            LLT::scalar(MRI.getType(VReg).getSizeInBits()), Align(1));
         MIRBuilder.buildLoad(VReg, Addr, *MMO);
         StackArgOffset += ByteWidth;
-      } else if (BitWidth <= 32) {
-        // Load low 16 bits
-        Register LoReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
-        int LoFI = MFI.CreateFixedObject(2, frameOff(4), true);
-        auto LoAddr = MIRBuilder.buildFrameIndex(LLT::pointer(0, 16), LoFI);
-        auto *LoMMO = MF.getMachineMemOperand(
-            MachinePointerInfo::getFixedStack(MF, LoFI),
-            MachineMemOperand::MOLoad, LLT::scalar(16), Align(1));
-        MIRBuilder.buildLoad(LoReg, LoAddr, *LoMMO);
-
-        // Load high 16 bits
-        Register HiReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
-        int HiFI = MFI.CreateFixedObject(2, frameOff(4) + 2, true);
-        auto HiAddr = MIRBuilder.buildFrameIndex(LLT::pointer(0, 16), HiFI);
-        auto *HiMMO = MF.getMachineMemOperand(
-            MachinePointerInfo::getFixedStack(MF, HiFI),
-            MachineMemOperand::MOLoad, LLT::scalar(16), Align(1));
-        MIRBuilder.buildLoad(HiReg, HiAddr, *HiMMO);
-
-        MIRBuilder.buildMergeLikeInstr(VReg, {LoReg, HiReg});
-        StackArgOffset += 4;
-      } else if (BitWidth % 16 == 0) {
-        unsigned NumWords = BitWidth / 16;
+      } else {
+        // Load word by word. An odd number of bytes ends in a word that has
+        // only its low byte in memory.
         SmallVector<Register, 8> WordRegs;
-        for (unsigned i = 0; i < NumWords; i++) {
+        for (unsigned Off = 0; Off < ByteWidth; Off += 2) {
+          unsigned Size = std::min(ByteWidth - Off, 2u);
           Register WordReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
-          int FI = MFI.CreateFixedObject(2, frameOff(NumWords * 2) + i * 2,
-                                         /*IsImmutable=*/true);
+          int FI = createSlot(Size, frameOff(ByteWidth) + Off);
           auto Addr = MIRBuilder.buildFrameIndex(LLT::pointer(0, 16), FI);
           auto *MMO = MF.getMachineMemOperand(
               MachinePointerInfo::getFixedStack(MF, FI),
-              MachineMemOperand::MOLoad, LLT::scalar(16), Align(1));
+              MachineMemOperand::MOLoad, LLT::scalar(Size * 8), Align(1));
           MIRBuilder.buildLoad(WordReg, Addr, *MMO);
           WordRegs.push_back(WordReg);
         }
         MIRBuilder.buildMergeLikeInstr(VReg, WordRegs);
-        StackArgOffset += NumWords * 2;
-      } else {
-        return false;
+        StackArgOffset += ByteWidth;
       }
     }
 
     ++ArgIdx;
   }
 
+  for (auto [NarrowReg, LocReg] : ArgTruncs)
+    MIRBuilder.buildTrunc(NarrowReg, LocReg);
   for (auto [VecReg, IntReg] : VecArgCasts)
     MIRBuilder.buildBitcast(VecReg, IntReg);
 
@@ -1066,20 +1128,21 @@ static bool isCallCalleeCleanup(const MachineFunction &MF,
 }
 
 /// Whether \p Reg is loaded unchanged from the incoming stack argument in the
-/// \p Size byte slot at \p Offset.
+/// \p Size byte slot at \p Offset, which the caller filled with \p ExtOpc.
 static bool matchingStackOffset(Register Reg, int Offset, unsigned Size,
-                                const MachineRegisterInfo &MRI,
+                                unsigned ExtOpc, const MachineRegisterInfo &MRI,
                                 const MachineFrameInfo &MFI) {
   const MachineInstr *Def = MRI.getVRegDef(Reg);
   if (!Def)
     return false;
-  // Check each 16-bit load of an argument wider than 16 bits.
+  // Check the load of each word of an argument wider than 16 bits. The last one
+  // may be a single byte.
   if (Def->getOpcode() == TargetOpcode::G_MERGE_VALUES) {
     int End = Offset + Size;
     for (const MachineOperand &Part : llvm::drop_begin(Def->operands())) {
-      unsigned PartSize =
-          MRI.getType(Part.getReg()).getSizeInBytes().getFixedValue();
-      if (!matchingStackOffset(Part.getReg(), Offset, PartSize, MRI, MFI))
+      unsigned PartSize = std::min(End - Offset, 2);
+      if (!matchingStackOffset(Part.getReg(), Offset, PartSize, ExtOpc, MRI,
+                               MFI))
         return false;
       Offset += PartSize;
     }
@@ -1093,7 +1156,9 @@ static bool matchingStackOffset(Register Reg, int Offset, unsigned Size,
   int FI = Addr->getOperand(1).getIndex();
   return MFI.isFixedObjectIndex(FI) && MFI.isImmutableObjectIndex(FI) &&
          MFI.getObjectOffset(FI) == Offset &&
-         MFI.getObjectSize(FI) == (int64_t)Size;
+         MFI.getObjectSize(FI) == (int64_t)Size &&
+         (ExtOpc != TargetOpcode::G_ZEXT || MFI.isObjectZExt(FI)) &&
+         (ExtOpc != TargetOpcode::G_SEXT || MFI.isObjectSExt(FI));
 }
 
 bool Z80CallLoweringCommon::isEligibleForTailCallOptimization(
@@ -1139,8 +1204,15 @@ bool Z80CallLoweringCommon::isEligibleForTailCallOptimization(
       unsigned BitWidth = Arg.Ty->getPrimitiveSizeInBits();
       unsigned SlotBytes = stackSlotBytes(BitWidth ? BitWidth : 16, Axes);
       if (Arg.Flags[0].isSRet() || Arg.Flags[0].isByVal() ||
-          Arg.Regs.size() != 1 ||
-          !matchingStackOffset(Arg.Regs[0], Offset, SlotBytes, MRI, MFI))
+          Arg.Regs.size() != 1)
+        return false;
+      // The slot also holds the bits above an odd-width argument, so they have
+      // to match what this call promises.
+      Register LocReg = getTruncatedLoc(MRI, Arg.Regs[0]);
+      unsigned ExtOpc =
+          getExtOpcode(BitWidth, Arg.Flags[0].isSExt(), Arg.Flags[0].isZExt());
+      if (!matchingStackOffset(LocReg ? LocReg : Arg.Regs[0], Offset, SlotBytes,
+                               ExtOpc, MRI, MFI))
         return false;
       Offset += SlotBytes;
     }
@@ -1255,9 +1327,6 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
       // spilling here would produce a call no such routine can read.
       if (decodeZ80CC(CC).isBuiltin())
         return false;
-      if (BitWidth % 16 != 0 && BitWidth > 16) {
-        return false; // Non-16-bit-aligned wide types not supported
-      }
       StackArgIndices.push_back(ArgIdx);
       StackArgBytes += stackSlotBytes(BitWidth, decodeZ80CC(CC));
     }
@@ -1365,10 +1434,13 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
     unsigned BitWidth = Arg.Ty->getPrimitiveSizeInBits();
     if (BitWidth == 0)
       BitWidth = 16;
+    VReg = widenToLocWidth(
+        MIRBuilder, MRI, VReg,
+        getExtOpcode(BitWidth, Arg.Flags[0].isSExt(), Arg.Flags[0].isZExt()));
 
     if (BitWidth <= 8 && !PushForward) {
       // Push i8 as 1 byte: PUSH AF + INC SP (matches SDCC's push af;inc sp)
-      MIRBuilder.buildCopy(Z80::A, widenToPhysRegWidth(MIRBuilder, MRI, VReg));
+      MIRBuilder.buildCopy(Z80::A, VReg);
       pushByteInA(MIRBuilder);
     } else if (BitWidth <= 8) {
       // __smallc gives the byte a whole slot; only its low half is the value,
@@ -1379,24 +1451,22 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
     } else if (BitWidth <= 16) {
       MIRBuilder.buildCopy(Z80::HL, VReg);
       MIRBuilder.buildInstr(Z80::PUSH_HL);
-    } else if (BitWidth <= 32) {
-      // i32: push high word first, then low word
-      Register LoReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
-      Register HiReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
-      MIRBuilder.buildUnmerge({LoReg, HiReg}, VReg);
-      MIRBuilder.buildCopy(Z80::HL, HiReg);
-      MIRBuilder.buildInstr(Z80::PUSH_HL);
-      MIRBuilder.buildCopy(Z80::HL, LoReg);
-      MIRBuilder.buildInstr(Z80::PUSH_HL);
     } else {
-      // Wide types (i64, i128, etc.): push N words, highest first
-      unsigned NumWords = BitWidth / 16;
+      // Push word by word, highest first. An odd number of bytes starts with
+      // the low byte of the highest word.
+      unsigned ByteWidth = stackSlotBytes(BitWidth, decodeZ80CC(CC));
       SmallVector<Register, 8> WordRegs;
-      for (unsigned i = 0; i < NumWords; i++)
+      for (unsigned Off = 0; Off < ByteWidth; Off += 2)
         WordRegs.push_back(MRI.createGenericVirtualRegister(LLT::scalar(16)));
       MIRBuilder.buildUnmerge(WordRegs, VReg);
-      for (int i = NumWords - 1; i >= 0; i--) {
-        MIRBuilder.buildCopy(Z80::HL, WordRegs[i]);
+      if (ByteWidth % 2 != 0) {
+        auto LastByte =
+            MIRBuilder.buildTrunc(LLT::scalar(8), WordRegs.pop_back_val());
+        MIRBuilder.buildCopy(Z80::A, LastByte);
+        pushByteInA(MIRBuilder);
+      }
+      for (Register WordReg : reverse(WordRegs)) {
+        MIRBuilder.buildCopy(Z80::HL, WordReg);
         MIRBuilder.buildInstr(Z80::PUSH_HL);
       }
     }
@@ -1416,10 +1486,11 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
     MIRBuilder.buildInstr(Z80::PUSH_HL);
   }
 
-  // Emit register argument copies and track which physical registers are used.
+  // Widen the register arguments and track which physical registers are used.
   RegParamCount = 0;
   FirstKind = FIRST_NONE;
   SmallVector<Register, 4> ArgRegs;
+  SmallVector<Register, 4> ArgValues;
 
   if (!Info.IsVarArg) {
     for (const ArgInfo &Arg : Info.OrigArgs) {
@@ -1444,23 +1515,28 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
       ArgAssignment Assign = classifyArg(Regs, RegParamCount, FirstKind,
                                          BitWidth, Info.IsVarArg, CC);
       if (Assign.InReg) {
+        VReg = widenToLocWidth(MIRBuilder, MRI, VReg,
+                               getExtOpcode(BitWidth, Arg.Flags[0].isSExt(),
+                                            Arg.Flags[0].isZExt()));
         if (BitWidth <= 32 && Assign.PhysReg2.isValid()) {
           // i32: split into Hi and Lo
           Register LoReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
           Register HiReg = MRI.createGenericVirtualRegister(LLT::scalar(16));
           MIRBuilder.buildUnmerge({LoReg, HiReg}, VReg);
-          MIRBuilder.buildCopy(Assign.PhysReg, HiReg);
-          MIRBuilder.buildCopy(Assign.PhysReg2, LoReg);
-          ArgRegs.push_back(Assign.PhysReg);
-          ArgRegs.push_back(Assign.PhysReg2);
+          ArgRegs.append({Assign.PhysReg, Assign.PhysReg2});
+          ArgValues.append({HiReg, LoReg});
         } else {
-          MIRBuilder.buildCopy(Assign.PhysReg,
-                               widenToPhysRegWidth(MIRBuilder, MRI, VReg));
           ArgRegs.push_back(Assign.PhysReg);
+          ArgValues.push_back(VReg);
         }
       }
     }
   }
+
+  // Widening a value can need A, so fill the argument registers only after
+  // every value is ready.
+  for (auto [ArgReg, Value] : zip_equal(ArgRegs, ArgValues))
+    MIRBuilder.buildCopy(ArgReg, Value);
 
   // Build the call instruction with dynamic implicit uses for argument regs
   unsigned CallOpc = getCallOpcode(Regs, Info.Callee.isReg(), IsTailCall);
@@ -1700,6 +1776,9 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
             LLT::scalar(VRegTy.getSizeInBits()));
       }
 
+      Register NarrowReg = VReg;
+      VReg = getLocReg(MRI, NarrowReg);
+
       if (BitWidth <= 8) {
         copyFromPhysReg(MIRBuilder, MRI, VReg, Register(Regs.Ret_I8),
                         !Info.OrigRet.Flags.empty() &&
@@ -1716,8 +1795,10 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
         return false;
       }
 
+      if (VReg != NarrowReg)
+        MIRBuilder.buildTrunc(NarrowReg, VReg);
       if (OrigVReg.isValid())
-        MIRBuilder.buildBitcast(OrigVReg, VReg);
+        MIRBuilder.buildBitcast(OrigVReg, NarrowReg);
     }
   }
 
