@@ -832,6 +832,17 @@ Expected<uint32_t> ELFObjectFile<ELFT>::getSymbolFlags(DataRefImpl Sym) const {
       // TODO: Actually report errors helpfully.
       consumeError(NameOrErr.takeError());
     }
+  } else if (EF.getHeader().e_machine == ELF::EM_Z80) {
+    if (Expected<StringRef> NameOrErr = getSymbolName(Sym)) {
+      StringRef Name = *NameOrErr;
+      // Match the mapping symbols exactly: sdas names may start with '$'.
+      if (Name == "$d" || Name == "$x" || Name.starts_with("$d.") ||
+          Name.starts_with("$x."))
+        Result |= SymbolRef::SF_FormatSpecific;
+    } else {
+      // TODO: Actually report errors helpfully.
+      consumeError(NameOrErr.takeError());
+    }
   }
 
   if (ESym->st_shndx == ELF::SHN_UNDEF)
