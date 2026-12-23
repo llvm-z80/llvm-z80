@@ -196,6 +196,7 @@ endforeach()
 
 set(z80_lit_paths
   ${LLVM_MAIN_SRC_DIR}/test/CodeGen/Z80
+  ${LLVM_MAIN_SRC_DIR}/test/DebugInfo/Z80
   ${LLVM_MAIN_SRC_DIR}/test/MC/Z80
   ${LLVM_MAIN_SRC_DIR}/test/Transforms/LoopStrengthReduce/Z80
   ${LLVM_MAIN_SRC_DIR}/test/Transforms/SLPVectorizer/Z80
@@ -204,7 +205,8 @@ set(z80_lit_paths
 # every unit test.
 set(z80_test_depends
   FileCheck count not split-file yaml2obj llvm-config llc opt llvm-mc
-  llvm-mca llvm-objdump llvm-objcopy llvm-readobj llvm-readelf llvm-ar)
+  llvm-mca llvm-objdump llvm-objcopy llvm-readobj llvm-readelf llvm-ar
+  llvm-dwarfdump llvm-symbolizer)
 if(TARGET z80-run)
   list(APPEND z80_test_depends z80-run)
 endif()
