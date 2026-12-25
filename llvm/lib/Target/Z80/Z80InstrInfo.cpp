@@ -2035,19 +2035,13 @@ bool Z80InstrInfo::shouldHoist(const MachineInstr &MI,
 unsigned Z80InstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   unsigned Opcode = MI.getOpcode();
 
-  // Inline-runtime pseudos expand to multiple MBBs after BranchRelaxation.
-  // Report exact expanded sizes so BranchRelaxation can make precise decisions.
-  // SM83 expansions are larger due to lacking ADC HL,HL / SBC HL,DE / EX DE,HL
-  // / DJNZ and requiring byte-wise emulation + PUSH/POP AF for counter.
+  // These pseudos expand after BranchRelaxation, so we should report their
+  // final sizes.
   {
+    // SM83 has no DJNZ, so its loops are one byte longer.
     bool IsSM83 = STI->isSM83();
     // clang-format off
     switch (Opcode) {
-    case Z80::MUL16:  return IsSM83 ? 24 : 20;
-    case Z80::UDIV16: return IsSM83 ? 45 : 32;
-    case Z80::UMOD16: return IsSM83 ? 45 : 31;
-    case Z80::SDIV16: return IsSM83 ? 79 : 66;
-    case Z80::SMOD16: return IsSM83 ? 78 : 64;
     case Z80::MUL8:   return IsSM83 ? 13 : 12;
     case Z80::UDIV8:  return IsSM83 ? 16 : 15;
     case Z80::UMOD8:  return IsSM83 ? 15 : 14;

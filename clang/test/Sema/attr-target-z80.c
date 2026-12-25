@@ -10,7 +10,6 @@ __attribute__((target("sm83"))) void f_sm83(void) {}
 __attribute__((target("undocumented"))) void f_undoc(void) {}
 __attribute__((target("static-frame"))) void f_frame(void) {}
 __attribute__((target("no-static-frame"))) void f_no_frame(void) {}
-__attribute__((target("inline-i16-runtime"))) void f_inline_rt(void) {}
 
 // A misspelling of the one attribute that keeps a function's frame on the
 // stack must not pass for the attribute itself.

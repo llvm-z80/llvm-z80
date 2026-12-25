@@ -145,12 +145,12 @@ void Z80TargetInfo::getTargetDefines(const LangOptions &Opts,
 }
 
 bool Z80TargetInfo::isValidFeatureName(StringRef Feature) const {
-  // The subtarget features Z80Features.td declares, which must be listed here
-  // to be spelled in a target attribute: without this the base class accepts
-  // every name, a misspelling reaches the backend as a feature it does not
-  // know, and the attribute quietly does nothing. Keep in step with that file.
+  // Keep in step with Z80Features.td.
   static constexpr StringRef Known[] = {
-      "z80", "sm83", "undocumented", "static-frame", "inline-i16-runtime",
+      "z80",
+      "sm83",
+      "undocumented",
+      "static-frame",
   };
   return llvm::is_contained(Known, Feature);
 }

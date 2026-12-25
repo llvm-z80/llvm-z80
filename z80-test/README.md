@@ -44,7 +44,7 @@ The configurations of `check-z80` come from these CMake cache variables:
 |----------|---------|
 | `Z80_E2E_CPUS` | `z80;sm83` |
 | `Z80_E2E_OPT_LEVELS` | `O0;O1;O2;O3;Os;Oz` |
-| `Z80_E2E_VARIANTS` | `base;omit-fp;inline-rt` |
+| `Z80_E2E_VARIANTS` | `base;omit-fp` |
 | `Z80_E2E_FORMATS` | `elf;sdcc` |
 | `Z80_TORTURE_CPUS` | `z80;sm83` |
 | `Z80_TORTURE_OPT_LEVELS` | `O2;Os` |
@@ -57,7 +57,6 @@ optimization level with the variants below, all of them with
 |---------|-------|
 | `omit-fp` | `-fomit-frame-pointer` (Z80 only) |
 | `no-static-frames` | `-mllvm -z80-static-frames=false` (`-O1` and above) |
-| `inline-rt` | `-Xclang -target-feature -Xclang +inline-i16-runtime` |
 | `verify` | `-mllvm -verify-machineinstrs` |
 
 ## z80-run
