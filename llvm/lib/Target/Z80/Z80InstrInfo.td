@@ -948,34 +948,6 @@ def SMOD8 : Z80Pseudo<(outs Ac:$dst), (ins Ac:$src)> {
   let Defs = [B, C, D, E, F];
 }
 }
-// 16-bit multiply pseudo (for +inline-i16-runtime mode).
-// Input: HL = multiplicand, DE = multiplier. Output: DE = result.
-// Expanded to 16-iteration shift-add loop in Z80ExpandPseudo.
-def MUL16 : Z80Pseudo<(outs), (ins)> {
-  let Uses = [HL, DE];
-  let Defs = [A, B, C, DE, HL, F];
-}
-// 16-bit unsigned division pseudo (for +inline-i16-runtime mode).
-// Input: HL = dividend, DE = divisor. Output: DE = quotient.
-def UDIV16 : Z80Pseudo<(outs), (ins)> {
-  let Uses = [HL, DE];
-  let Defs = [A, B, C, DE, HL, F];
-}
-// 16-bit unsigned modulo pseudo. Output: DE = remainder.
-def UMOD16 : Z80Pseudo<(outs), (ins)> {
-  let Uses = [HL, DE];
-  let Defs = [A, B, C, DE, HL, F];
-}
-// 16-bit signed division pseudo. Output: DE = quotient.
-def SDIV16 : Z80Pseudo<(outs), (ins)> {
-  let Uses = [HL, DE];
-  let Defs = [A, B, C, DE, HL, F];
-}
-// 16-bit signed modulo pseudo. Output: DE = remainder.
-def SMOD16 : Z80Pseudo<(outs), (ins)> {
-  let Uses = [HL, DE];
-  let Defs = [A, B, C, DE, HL, F];
-}
 // Block move for a length that is not a known non-zero constant.
 // LD A,B; OR C; JR Z,.done; LDIR; .done:
 // LDIR decrements BC before testing it, so BC == 0 would copy 65536 bytes.

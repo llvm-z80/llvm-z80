@@ -307,14 +307,12 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
 
   // G_MUL
   // i8:   legal (inline loop in the instruction selector)
-  // i16:  legal under +inline-i16-runtime (inline code in the instruction
-  //       selector), else libcall (__mulhi3)
+  // i16:  libcall (__mulhi3)
   // i32:  custom (__umulhisi3 or __mulhisi3 for 16-bit operands, else __mulsi3)
   // i64:  libcall (__muldi3)
   // i128: narrow (split into i64 parts)
   getActionDefinitionsBuilder(G_MUL)
       .legalFor({S8})
-      .legalFor(STI.inlineI16Runtime(), {S16})
       .customFor({S32})
       .scalarize(0)
       .libcallFor({S16, S64})
@@ -349,13 +347,11 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
 
   // G_UDIV, G_UREM, G_SDIV, G_SREM
   // i8:   custom (inline DJNZ loop in the instruction selector, or a call)
-  // i16:  legal under +inline-i16-runtime (inline code in the instruction
-  //       selector), else libcall (__divhi3, __udivhi3, __modhi3, __umodhi3)
+  // i16:  libcall (__divhi3, __udivhi3, __modhi3, __umodhi3)
   // i32:  libcall (__divsi3, __udivsi3, __modsi3, __umodsi3)
   // i64:  libcall (__divdi3, __udivdi3, __moddi3, __umoddi3)
   // i128: libcall (__divti3, __udivti3, __modti3, __umodti3)
   getActionDefinitionsBuilder({G_UDIV, G_UREM, G_SDIV, G_SREM})
-      .legalFor(STI.inlineI16Runtime(), {S16})
       .customFor({S8})
       .scalarize(0)
       .libcallFor({S16, S32, S64, S128})

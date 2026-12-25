@@ -54,7 +54,6 @@ public:
 
 private:
   bool selectImpl(MachineInstr &I, CodeGenCoverage &CoverageInfo) const;
-  bool selectInline16(MachineInstr &MI, unsigned PseudoOpc);
   bool selectMul8(MachineInstr &MI);
   bool selectUDivMod8(MachineInstr &MI, bool IsDiv);
   bool selectSDivMod8(MachineInstr &MI, bool IsDiv);
@@ -277,39 +276,6 @@ void Z80InstructionSelector::renderTrailingOnes(MachineInstrBuilder &MIB,
   assert(MI.getOpcode() == TargetOpcode::G_CONSTANT && OpIdx == -1 &&
          "Expected G_CONSTANT");
   MIB.addImm(llvm::countr_one(MI.getOperand(1).getCImm()->getZExtValue()));
-}
-
-// Select 16-bit ops via inline pseudo (for +inline-i16-runtime mode).
-// Input: HL = src1, DE = src2. Output: DE = result.
-// The pseudo is expanded in Z80ExpandPseudo.
-bool Z80InstructionSelector::selectInline16(MachineInstr &MI,
-                                            unsigned PseudoOpc) {
-  MachineBasicBlock &MBB = *MI.getParent();
-  MachineFunction &MF = *MBB.getParent();
-  MachineRegisterInfo &MRI = MF.getRegInfo();
-
-  Register DstReg = MI.getOperand(0).getReg();
-  Register Src1Reg = MI.getOperand(1).getReg();
-  Register Src2Reg = MI.getOperand(2).getReg();
-
-  if (MRI.getType(DstReg).getSizeInBits() != 16)
-    return false;
-
-  if (!RBI.constrainGenericRegister(DstReg, Z80::GR16RegClass, MRI) ||
-      !RBI.constrainGenericRegister(Src1Reg, Z80::GR16RegClass, MRI) ||
-      !RBI.constrainGenericRegister(Src2Reg, Z80::GR16RegClass, MRI))
-    return false;
-
-  const DebugLoc &DL = MI.getDebugLoc();
-
-  // All inline 16-bit pseudos use HL=src1, DE=src2, result in DE.
-  BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::HL).addReg(Src1Reg);
-  BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::DE).addReg(Src2Reg);
-  BuildMI(MBB, MI, DL, TII.get(PseudoOpc));
-  BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), DstReg).addReg(Z80::DE);
-
-  MI.eraseFromParent();
-  return true;
 }
 
 // Select G_MUL i8: inline 8-bit shift-add multiply via MUL8 pseudo.
@@ -2447,25 +2413,13 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
   }
 
   case TargetOpcode::G_MUL:
-    if (selectMul8(MI))
-      return true;
-    if (STI.inlineI16Runtime())
-      return selectInline16(MI, Z80::MUL16);
-    return false;
+    return selectMul8(MI);
 
   case TargetOpcode::G_SDIV:
-    if (selectSDivMod8(MI, /*IsDiv=*/true))
-      return true;
-    if (STI.inlineI16Runtime())
-      return selectInline16(MI, Z80::SDIV16);
-    return false;
+    return selectSDivMod8(MI, /*IsDiv=*/true);
 
   case TargetOpcode::G_UDIV:
-    if (selectUDivMod8(MI, /*IsDiv=*/true))
-      return true;
-    if (STI.inlineI16Runtime())
-      return selectInline16(MI, Z80::UDIV16);
-    return false;
+    return selectUDivMod8(MI, /*IsDiv=*/true);
 
   case Z80::G_Z80_SDIV8:
     return selectSDivMod8(MI, /*IsDiv=*/true);
@@ -2474,18 +2428,10 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
     return selectSDivMod8(MI, /*IsDiv=*/false);
 
   case TargetOpcode::G_SREM:
-    if (selectSDivMod8(MI, /*IsDiv=*/false))
-      return true;
-    if (STI.inlineI16Runtime())
-      return selectInline16(MI, Z80::SMOD16);
-    return false;
+    return selectSDivMod8(MI, /*IsDiv=*/false);
 
   case TargetOpcode::G_UREM:
-    if (selectUDivMod8(MI, /*IsDiv=*/false))
-      return true;
-    if (STI.inlineI16Runtime())
-      return selectInline16(MI, Z80::UMOD16);
-    return false;
+    return selectUDivMod8(MI, /*IsDiv=*/false);
 
   case TargetOpcode::G_UDIVREM:
   case TargetOpcode::G_SDIVREM: {
@@ -2501,37 +2447,6 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
 
     if (MRI.getType(QuotReg).getSizeInBits() > 16)
       return false;
-
-    // Inline runtime has no fused divrem pseudo — expand to separate ops.
-    if (STI.inlineI16Runtime()) {
-      bool IsSigned = MI.getOpcode() == TargetOpcode::G_SDIVREM;
-      unsigned DivOpc = IsSigned ? Z80::SDIV16 : Z80::UDIV16;
-      unsigned ModOpc = IsSigned ? Z80::SMOD16 : Z80::UMOD16;
-
-      if (!RBI.constrainGenericRegister(QuotReg, Z80::GR16RegClass, MRI) ||
-          !RBI.constrainGenericRegister(RemReg, Z80::GR16RegClass, MRI) ||
-          !RBI.constrainGenericRegister(LHSReg, Z80::GR16RegClass, MRI) ||
-          !RBI.constrainGenericRegister(RHSReg, Z80::GR16RegClass, MRI))
-        return false;
-
-      const DebugLoc &DL = MI.getDebugLoc();
-
-      // Quotient
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::HL).addReg(LHSReg);
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::DE).addReg(RHSReg);
-      BuildMI(MBB, MI, DL, TII.get(DivOpc));
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), QuotReg)
-          .addReg(Z80::DE);
-
-      // Remainder
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::HL).addReg(LHSReg);
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), Z80::DE).addReg(RHSReg);
-      BuildMI(MBB, MI, DL, TII.get(ModOpc));
-      BuildMI(MBB, MI, DL, TII.get(TargetOpcode::COPY), RemReg).addReg(Z80::DE);
-
-      MI.eraseFromParent();
-      return true;
-    }
 
     if (!RBI.constrainGenericRegister(QuotReg, Z80::GR16RegClass, MRI) ||
         !RBI.constrainGenericRegister(RemReg, Z80::GR16RegClass, MRI) ||

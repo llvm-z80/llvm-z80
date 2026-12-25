@@ -34,9 +34,3 @@ def FeatureStaticFrame
     : SubtargetFeature<"static-frame", "StaticFrame", "true",
                        "Allow function frames to reside in a static section",
                        [], InlineIgnore>;
-
-// Inline-expand 16-bit runtime library calls
-def FeatureInlineI16Runtime
-    : SubtargetFeature<"inline-i16-runtime", "InlineI16Runtime", "true",
-                       "Inline-expand 16-bit runtime library calls",
-                       [], InlineIgnore>;
