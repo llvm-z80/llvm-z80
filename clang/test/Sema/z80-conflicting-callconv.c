@@ -65,4 +65,4 @@ void smallc_variadic(int a, ...)
 // Each attribute is checked as it is applied, so a variadic function wearing
 // two conventions that both refuse varargs is diagnosed once for each.
 void smallc_callee_variadic(int a, ...)
-    __attribute__((smallc)) __attribute__((z88dk_callee)); // expected-error {{variadic function cannot use smallc calling convention}} expected-error {{variadic function cannot use z88dk_callee calling convention}}
+    __attribute__((smallc)) __attribute__((z88dk_callee)); // expected-error {{variadic function cannot use smallc calling convention}} expected-error {{variadic function cannot use sdcccall(1) z88dk_callee calling convention}}

@@ -188,7 +188,7 @@ define i16 @receive_after_i24(i24 %n, i16 %x) {
 
 ; __smallc pads a single byte to a word, and nothing else.
 
-define cc129 i16 @receive_smallc_before_i24(i16 %x, i24 %n) {
+define cc242 i16 @receive_smallc_before_i24(i16 %x, i24 %n) {
 ; SM83-LABEL: receive_smallc_before_i24:
 ; SM83:       ldhl sp,5
 ;

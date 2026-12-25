@@ -731,10 +731,11 @@ CXCallingConv clang_getFunctionTypeCallingConv(CXType X) {
       TCALLINGCONV(RISCVVLSCall_32768);
       TCALLINGCONV(RISCVVLSCall_65536);
     case CC_DeviceKernel:
+    case CC_Z80SDCCCall1:
     case CC_Z80SDCCCall0:
     case CC_Z80SmallC:
     case CC_Z80Z88dkFastCall:
-    case CC_Z80Z88dkCallee:
+    case CC_Z80SDCCCall1Callee:
     case CC_Z80SDCCCall0Callee:
     case CC_Z80SmallCCallee:
       return CXCallingConv_Unexposed;

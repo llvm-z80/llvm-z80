@@ -6,7 +6,7 @@
 ; so the restore must not leave the saved stack pointer there: the result is
 ; kept out of HL until after LD SP,HL.
 
-define cc128 i16 @vla_return_hl(i16 %n) {
+define cc241 i16 @vla_return_hl(i16 %n) {
 ; CHECK-LABEL: _vla_return_hl:
 ; CHECK:       ld b,#0
 ; CHECK-NEXT:  ld l,-2(ix)

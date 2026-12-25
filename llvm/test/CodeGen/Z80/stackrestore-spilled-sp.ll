@@ -19,7 +19,7 @@
 
 @g = global i16 0, align 1
 
-define cc128 void @f(i16 %n, i16 %k) minsize optsize {
+define cc241 void @f(i16 %n, i16 %k) minsize optsize {
 ; CHECK-LABEL: _f:
 ; CHECK:       add hl,bc
 ; CHECK-NEXT:  ld c,l
