@@ -15,13 +15,15 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80STATICFRAMEALLOC_H
 #define LLVM_LIB_TARGET_Z80_Z80STATICFRAMEALLOC_H
 
+#include "llvm/IR/PassManager.h"
+
 namespace llvm {
 
-class ModulePass;
-class PassRegistry;
-
-ModulePass *createZ80StaticFrameAllocPass();
-void initializeZ80StaticFrameAllocPass(PassRegistry &);
+class Z80StaticFrameAllocPass
+    : public RequiredPassInfoMixin<Z80StaticFrameAllocPass> {
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &MAM);
+};
 
 } // namespace llvm
 

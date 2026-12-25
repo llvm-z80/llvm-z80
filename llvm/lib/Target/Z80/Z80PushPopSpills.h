@@ -14,13 +14,18 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80PUSHPOPSPILLS_H
 #define LLVM_LIB_TARGET_Z80_Z80PUSHPOPSPILLS_H
 
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
+
 namespace llvm {
 
-class MachineFunctionPass;
-class PassRegistry;
-
-MachineFunctionPass *createZ80PushPopSpillsPass();
-void initializeZ80PushPopSpillsPass(PassRegistry &);
+class Z80PushPopSpillsPass
+    : public OptionalPassInfoMixin<Z80PushPopSpillsPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

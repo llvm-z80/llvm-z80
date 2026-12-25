@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=sm83 -run-pass=prolog-epilog %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=sm83 -passes=prolog-epilog %s -o - | FileCheck %s
 #
 # A pair the register allocator filled in one half only still spills whole, and
 # nothing in the operands says which half is empty. Splitting the spill into

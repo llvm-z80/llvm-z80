@@ -14,26 +14,48 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80_H
 #define LLVM_LIB_TARGET_Z80_Z80_H
 
-#include "llvm/Pass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/CodeGen/MachineFunctionProperties.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-FunctionPass *createZ80PreLegalizerCombiner();
-FunctionPass *createZ80ShiftRotateChainPass();
-FunctionPass *createZ80PostLegalizerCombiner();
-FunctionPass *createZ80LowerSelectPass();
+class Z80PreLegalizerCombinerPass
+    : public RequiredPassInfoMixin<Z80PreLegalizerCombinerPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
-void initializeZ80AccumulatorCopiesPass(PassRegistry &);
-void initializeZ80BranchCleanupPass(PassRegistry &);
-void initializeZ80CheckUnsupportedPass(PassRegistry &);
-void initializeZ80PreLegalizerCombinerPass(PassRegistry &);
-void initializeZ80PostLegalizerCombinerPass(PassRegistry &);
-void initializeZ80ExpandPseudoPass(PassRegistry &);
-void initializeZ80FixupImplicitDefsPass(PassRegistry &);
-void initializeZ80NarrowMemAccessPass(PassRegistry &);
-void initializeZ80PreEmitPeepholePass(PassRegistry &);
-void initializeZ80LowerSelectPass(PassRegistry &);
-void initializeZ80ShiftRotateChainPass(PassRegistry &);
+class Z80ShiftRotateChainPass
+    : public OptionalPassInfoMixin<Z80ShiftRotateChainPass> {
+public:
+  MachineFunctionProperties getRequiredProperties() const {
+    return MachineFunctionProperties().setIsSSA();
+  }
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
+
+class Z80PostLegalizerCombinerPass
+    : public RequiredPassInfoMixin<Z80PostLegalizerCombinerPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
+
+class Z80LowerSelectPass : public RequiredPassInfoMixin<Z80LowerSelectPass> {
+public:
+  MachineFunctionProperties getRequiredProperties() const {
+    return MachineFunctionProperties().setIsSSA().setLegalized();
+  }
+  MachineFunctionProperties getClearedProperties() const {
+    return MachineFunctionProperties().setNoPHIs();
+  }
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

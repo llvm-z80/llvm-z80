@@ -46,8 +46,8 @@
 // is a super-register of any intended sub-register def, we remove it.
 // This tells MCP that only the sub-register is defined, not the pair.
 //
-// The pass runs once before the first MCP (via addPostRewrite), which is
-// sufficient because no later pass re-adds these implicit-defs.
+// The pass runs once right after register allocation, before the first MCP,
+// which is sufficient because no later pass re-adds these implicit-defs.
 //
 //===----------------------------------------------------------------------===//
 //
@@ -96,11 +96,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "Z80FixupImplicitDefs.h"
-#include "Z80.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/LiveStacks.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MFPropsModifier.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/SlotIndexes.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
@@ -114,41 +114,6 @@ STATISTIC(NumRelocatedDefsRemoved,
           "Number of relocated defs removed from pair copies");
 STATISTIC(NumSuperRegDefsRemoved,
           "Number of spurious super-register implicit-defs removed");
-
-namespace {
-
-class Z80FixupImplicitDefs : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80FixupImplicitDefs() : MachineFunctionPass(ID) {
-    initializeZ80FixupImplicitDefsPass(*PassRegistry::getPassRegistry());
-  }
-
-  StringRef getPassName() const override {
-    return "Z80 Fixup Super-Register Implicit Defs";
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-
-  MachineFunctionProperties getRequiredProperties() const override {
-    return MachineFunctionProperties().setNoVRegs();
-  }
-
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.setPreservesCFG();
-    AU.addPreserved<LiveStacksWrapperLegacy>();
-    AU.addPreserved<SlotIndexesWrapperPass>();
-    MachineFunctionPass::getAnalysisUsage(AU);
-  }
-};
-
-} // end anonymous namespace
-
-char Z80FixupImplicitDefs::ID = 0;
-
-INITIALIZE_PASS(Z80FixupImplicitDefs, DEBUG_TYPE,
-                "Z80 Fixup Super-Register Implicit Defs", false, false)
 
 /// Collect the set of physical sub-registers that the instruction is
 /// designed to define.  This includes:
@@ -225,7 +190,7 @@ static bool removeRelocatedDefs(MachineBasicBlock &MBB,
   return Changed;
 }
 
-bool Z80FixupImplicitDefs::runOnMachineFunction(MachineFunction &MF) {
+static bool fixupImplicitDefs(MachineFunction &MF) {
   const TargetRegisterInfo *TRI = MF.getSubtarget().getRegisterInfo();
   bool Changed = false;
 
@@ -274,6 +239,14 @@ bool Z80FixupImplicitDefs::runOnMachineFunction(MachineFunction &MF) {
   return Changed;
 }
 
-MachineFunctionPass *llvm::createZ80FixupImplicitDefsPass() {
-  return new Z80FixupImplicitDefs;
+PreservedAnalyses
+Z80FixupImplicitDefsPass::run(MachineFunction &MF,
+                              MachineFunctionAnalysisManager &MFAM) {
+  MFPropsModifier _(*this, MF);
+  if (!fixupImplicitDefs(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses()
+      .preserveSet<CFGAnalyses>()
+      .preserve<LiveStacksAnalysis>()
+      .preserve<SlotIndexesAnalysis>();
 }

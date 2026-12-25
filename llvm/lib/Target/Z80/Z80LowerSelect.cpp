@@ -28,13 +28,13 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/GlobalISel/GenericMachineInstrs.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
+#include "llvm/CodeGen/MFPropsModifier.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineFunction.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetOpcodes.h"
-#include "llvm/Pass.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/Debug.h"
 #include <iterator>
@@ -46,48 +46,7 @@ using namespace llvm;
 STATISTIC(NumSelectsLowered,
           "Number of G_SELECT instructions lowered to branches");
 
-namespace {
-
-class Z80LowerSelect : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80LowerSelect() : MachineFunctionPass(ID) {}
-
-protected:
-  MachineFunctionProperties getRequiredProperties() const override {
-    return MachineFunctionProperties().setIsSSA().setLegalized();
-  }
-
-  MachineFunctionProperties getClearedProperties() const override {
-    return MachineFunctionProperties().setNoPHIs();
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-
-private:
-  void lowerSelect(GSelect &MI);
-};
-} // end anonymous namespace
-
-bool Z80LowerSelect::runOnMachineFunction(MachineFunction &MF) {
-  LLVM_DEBUG(dbgs() << "\n\nHandling G_SELECTs in: " << MF.getName() << "\n\n");
-
-  SmallVector<GSelect *> Selects;
-  for (MachineBasicBlock &MBB : reverse(MF))
-    for (MachineInstr &MI : reverse(MBB))
-      if (auto *S = dyn_cast<GSelect>(&MI))
-        Selects.push_back(S);
-
-  for (GSelect *S : Selects) {
-    LLVM_DEBUG(dbgs() << "Lowering: " << *S);
-    lowerSelect(*S);
-  }
-  NumSelectsLowered += Selects.size();
-  return !Selects.empty();
-}
-
-void Z80LowerSelect::lowerSelect(GSelect &MI) {
+static void lowerSelect(GSelect &MI) {
   MachineIRBuilder Builder(MI);
   MachineBasicBlock &HeadMBB = Builder.getMBB();
   MachineFunction &MF = Builder.getMF();
@@ -158,8 +117,28 @@ void Z80LowerSelect::lowerSelect(GSelect &MI) {
   CmpDef->moveBefore(CondDef == CmpDef ? &*Br : CondDef);
 }
 
-char Z80LowerSelect::ID = 0;
+static bool lowerSelects(MachineFunction &MF) {
+  LLVM_DEBUG(dbgs() << "\n\nHandling G_SELECTs in: " << MF.getName() << "\n\n");
 
-INITIALIZE_PASS(Z80LowerSelect, DEBUG_TYPE, "Z80 Select Lowering", false, false)
+  SmallVector<GSelect *> Selects;
+  for (MachineBasicBlock &MBB : reverse(MF))
+    for (MachineInstr &MI : reverse(MBB))
+      if (auto *S = dyn_cast<GSelect>(&MI))
+        Selects.push_back(S);
 
-FunctionPass *llvm::createZ80LowerSelectPass() { return new Z80LowerSelect(); }
+  for (GSelect *S : Selects) {
+    LLVM_DEBUG(dbgs() << "Lowering: " << *S);
+    lowerSelect(*S);
+  }
+  NumSelectsLowered += Selects.size();
+  return !Selects.empty();
+}
+
+PreservedAnalyses
+Z80LowerSelectPass::run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM) {
+  MFPropsModifier _(*this, MF);
+  if (!lowerSelects(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses();
+}

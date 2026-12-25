@@ -13,11 +13,18 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80ACCUMULATORCOPIES_H
 #define LLVM_LIB_TARGET_Z80_Z80ACCUMULATORCOPIES_H
 
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-MachineFunctionPass *createZ80AccumulatorCopiesPass();
+class Z80AccumulatorCopiesPass
+    : public RequiredPassInfoMixin<Z80AccumulatorCopiesPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

@@ -9,11 +9,15 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80NARROWMEMACCESS_H
 #define LLVM_LIB_TARGET_Z80_Z80NARROWMEMACCESS_H
 
-#include "llvm/Pass.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-FunctionPass *createZ80NarrowMemAccessPass();
+class Z80NarrowMemAccessPass
+    : public OptionalPassInfoMixin<Z80NarrowMemAccessPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &FAM);
+};
 
 } // namespace llvm
 

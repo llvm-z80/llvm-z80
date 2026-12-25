@@ -16,7 +16,6 @@
 #include "Z80ExpandPseudo.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
-#include "Z80.h"
 #include "Z80InstrInfo.h"
 #include "Z80OpcodeUtils.h"
 #include "Z80Subtarget.h"
@@ -27,6 +26,7 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstr.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 
 #define DEBUG_TYPE "z80-expand-pseudo"
 
@@ -39,115 +39,8 @@ STATISTIC(NumSatArith8, "Number of expandSatArith8 pseudos expanded");
 
 using namespace llvm;
 
-namespace {
-
-class Z80ExpandPseudo : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80ExpandPseudo() : MachineFunctionPass(ID) {
-    llvm::initializeZ80ExpandPseudoPass(*PassRegistry::getPassRegistry());
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-
-private:
-  bool expandVarShift(MachineBasicBlock &MBB, MachineInstr &MI,
-                      const Z80InstrInfo &TII);
-  bool expandMul8(MachineBasicBlock &MBB, MachineInstr &MI,
-                  const Z80InstrInfo &TII);
-  bool expandUDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
-                      const Z80InstrInfo &TII, bool IsDiv);
-  bool expandSDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
-                      const Z80InstrInfo &TII, bool IsDiv);
-  bool expandGuardedBlockMove(MachineBasicBlock &MBB, MachineInstr &MI,
-                              const Z80InstrInfo &TII);
-  bool expandSatArith8(MachineBasicBlock &MBB, MachineInstr &MI,
-                       const Z80InstrInfo &TII);
-};
-
-bool Z80ExpandPseudo::runOnMachineFunction(MachineFunction &MF) {
-  const auto &STI = MF.getSubtarget<Z80Subtarget>();
-  const auto &TII = *STI.getInstrInfo();
-  bool Modified = false;
-
-  // Iterate MBBs safely: advance iterator before processing so that
-  // MBB splitting doesn't invalidate it. New MBBs inserted after the
-  // current one will be visited naturally.
-  for (auto MBI = MF.begin(); MBI != MF.end(); ++MBI) {
-    MachineBasicBlock &MBB = *MBI;
-
-    for (auto MI = MBB.begin(), ME = MBB.end(); MI != ME;) {
-      MachineInstr &Inst = *MI;
-      ++MI; // Advance before potential erase
-
-      switch (Inst.getOpcode()) {
-      case Z80::SHL8_VAR:
-      case Z80::LSHR8_VAR:
-      case Z80::ASHR8_VAR:
-      case Z80::ROTL8_VAR:
-      case Z80::ROTR8_VAR:
-      case Z80::SHL16_VAR:
-      case Z80::LSHR16_VAR:
-      case Z80::ASHR16_VAR:
-        Modified |= expandVarShift(MBB, Inst, TII);
-        MI = MBB.end();
-        break;
-      case Z80::MUL8:
-        Modified |= expandMul8(MBB, Inst, TII);
-        MI = MBB.end();
-        break;
-      case Z80::UDIV8:
-        Modified |= expandUDivMod8(MBB, Inst, TII, /*IsDiv=*/true);
-        MI = MBB.end();
-        break;
-      case Z80::UMOD8:
-        Modified |= expandUDivMod8(MBB, Inst, TII, /*IsDiv=*/false);
-        MI = MBB.end();
-        break;
-      case Z80::SDIV8:
-        Modified |= expandSDivMod8(MBB, Inst, TII, /*IsDiv=*/true);
-        MI = MBB.end();
-        break;
-      case Z80::SMOD8:
-        Modified |= expandSDivMod8(MBB, Inst, TII, /*IsDiv=*/false);
-        MI = MBB.end();
-        break;
-      case Z80::UADDSAT8:
-      case Z80::USUBSAT8:
-      case Z80::SADDSAT8:
-      case Z80::SSUBSAT8:
-        Modified |= expandSatArith8(MBB, Inst, TII);
-        MI = MBB.end();
-        break;
-      case Z80::LDIR_GUARDED:
-      case Z80::LDDR_GUARDED:
-        Modified |= expandGuardedBlockMove(MBB, Inst, TII);
-        MI = MBB.end();
-        break;
-      default:
-        break;
-      }
-    }
-  }
-
-  if (Modified) {
-    // Blocks created above start with no live-in list, which every later
-    // liveness query reads as "everything dead" — and several passes act on
-    // that answer. Recompute the blocks that have none; a block whose
-    // live-ins are genuinely empty recomputes back to empty.
-    SmallVector<MachineBasicBlock *, 8> NoLiveIns;
-    for (MachineBasicBlock &B : MF)
-      if (&B != &MF.front() && B.livein_empty())
-        NoLiveIns.push_back(&B);
-    fullyRecomputeLiveIns(NoLiveIns);
-  }
-
-  return Modified;
-}
-
-bool Z80ExpandPseudo::expandVarShift(MachineBasicBlock &MBB, MachineInstr &MI,
-                                     const Z80InstrInfo &TII) {
+static bool expandVarShift(MachineBasicBlock &MBB, MachineInstr &MI,
+                           const Z80InstrInfo &TII) {
   // Expand variable shift pseudo into a loop:
   //
   //   HeadMBB (original):
@@ -236,8 +129,8 @@ bool Z80ExpandPseudo::expandVarShift(MachineBasicBlock &MBB, MachineInstr &MI,
   return true;
 }
 
-bool Z80ExpandPseudo::expandMul8(MachineBasicBlock &MBB, MachineInstr &MI,
-                                 const Z80InstrInfo &TII) {
+static bool expandMul8(MachineBasicBlock &MBB, MachineInstr &MI,
+                       const Z80InstrInfo &TII) {
   // Expand MUL8 pseudo into an 8-bit shift-add multiply loop.
   // Input: A = multiplier, E = multiplicand
   // Output: A = result (low 8 bits of multiplier * multiplicand)
@@ -313,8 +206,8 @@ bool Z80ExpandPseudo::expandMul8(MachineBasicBlock &MBB, MachineInstr &MI,
 // The inline-runtime expansions below annotate each emitted instruction in
 // column-aligned assembly style; keep the manual alignment.
 // clang-format off
-bool Z80ExpandPseudo::expandUDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
-                                     const Z80InstrInfo &TII, bool IsDiv) {
+static bool expandUDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
+                           const Z80InstrInfo &TII, bool IsDiv) {
   // Expand UDIV8/UMOD8 pseudo into an 8-bit restoring division loop.
   // Input: A = dividend, E = divisor
   // Output: A = quotient (UDIV8) or remainder (UMOD8)
@@ -397,8 +290,8 @@ bool Z80ExpandPseudo::expandUDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
   return true;
 }
 
-bool Z80ExpandPseudo::expandSDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
-                                     const Z80InstrInfo &TII, bool IsDiv) {
+static bool expandSDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
+                           const Z80InstrInfo &TII, bool IsDiv) {
   // Expand SDIV8/SMOD8 pseudo into sign-handling + unsigned restoring division.
   // Input: A = dividend, E = divisor
   // Output: A = quotient (SDIV8) or remainder (SMOD8)
@@ -569,9 +462,9 @@ bool Z80ExpandPseudo::expandSDivMod8(MachineBasicBlock &MBB, MachineInstr &MI,
   return true;
 }
 
-bool Z80ExpandPseudo::expandGuardedBlockMove(MachineBasicBlock &MBB,
-                                             MachineInstr &MI,
-                                             const Z80InstrInfo &TII) {
+static bool expandGuardedBlockMove(MachineBasicBlock &MBB,
+                                   MachineInstr &MI,
+                                   const Z80InstrInfo &TII) {
   // LDIR_GUARDED:  LD A,B; OR C; JR Z,.done; LDIR; .done:
   // LDDR_GUARDED:  LD A,B; OR C; JR Z,.done; LDDR; .done:
   //
@@ -605,8 +498,8 @@ bool Z80ExpandPseudo::expandGuardedBlockMove(MachineBasicBlock &MBB,
   return true;
 }
 
-bool Z80ExpandPseudo::expandSatArith8(MachineBasicBlock &MBB, MachineInstr &MI,
-                                      const Z80InstrInfo &TII) {
+static bool expandSatArith8(MachineBasicBlock &MBB, MachineInstr &MI,
+                            const Z80InstrInfo &TII) {
   // Expand i8 saturating arithmetic pseudos.
   //
   // UADDSAT8 src:  ADD A,src; JR NC,.done; LD A,#0xFF; .done:
@@ -685,14 +578,90 @@ bool Z80ExpandPseudo::expandSatArith8(MachineBasicBlock &MBB, MachineInstr &MI,
 }
 // clang-format on
 
-} // namespace
+static bool expandPseudos(MachineFunction &MF) {
+  const auto &STI = MF.getSubtarget<Z80Subtarget>();
+  const auto &TII = *STI.getInstrInfo();
+  bool Modified = false;
 
-char Z80ExpandPseudo::ID = 0;
+  // Iterate MBBs safely: advance iterator before processing so that
+  // MBB splitting doesn't invalidate it. New MBBs inserted after the
+  // current one will be visited naturally.
+  for (auto MBI = MF.begin(); MBI != MF.end(); ++MBI) {
+    MachineBasicBlock &MBB = *MBI;
 
-INITIALIZE_PASS(Z80ExpandPseudo, DEBUG_TYPE,
-                "Expand Z80 pseudo instructions requiring MBB splitting", false,
-                false)
+    for (auto MI = MBB.begin(), ME = MBB.end(); MI != ME;) {
+      MachineInstr &Inst = *MI;
+      ++MI; // Advance before potential erase
 
-MachineFunctionPass *llvm::createZ80ExpandPseudoPass() {
-  return new Z80ExpandPseudo();
+      switch (Inst.getOpcode()) {
+      case Z80::SHL8_VAR:
+      case Z80::LSHR8_VAR:
+      case Z80::ASHR8_VAR:
+      case Z80::ROTL8_VAR:
+      case Z80::ROTR8_VAR:
+      case Z80::SHL16_VAR:
+      case Z80::LSHR16_VAR:
+      case Z80::ASHR16_VAR:
+        Modified |= expandVarShift(MBB, Inst, TII);
+        MI = MBB.end();
+        break;
+      case Z80::MUL8:
+        Modified |= expandMul8(MBB, Inst, TII);
+        MI = MBB.end();
+        break;
+      case Z80::UDIV8:
+        Modified |= expandUDivMod8(MBB, Inst, TII, /*IsDiv=*/true);
+        MI = MBB.end();
+        break;
+      case Z80::UMOD8:
+        Modified |= expandUDivMod8(MBB, Inst, TII, /*IsDiv=*/false);
+        MI = MBB.end();
+        break;
+      case Z80::SDIV8:
+        Modified |= expandSDivMod8(MBB, Inst, TII, /*IsDiv=*/true);
+        MI = MBB.end();
+        break;
+      case Z80::SMOD8:
+        Modified |= expandSDivMod8(MBB, Inst, TII, /*IsDiv=*/false);
+        MI = MBB.end();
+        break;
+      case Z80::UADDSAT8:
+      case Z80::USUBSAT8:
+      case Z80::SADDSAT8:
+      case Z80::SSUBSAT8:
+        Modified |= expandSatArith8(MBB, Inst, TII);
+        MI = MBB.end();
+        break;
+      case Z80::LDIR_GUARDED:
+      case Z80::LDDR_GUARDED:
+        Modified |= expandGuardedBlockMove(MBB, Inst, TII);
+        MI = MBB.end();
+        break;
+      default:
+        break;
+      }
+    }
+  }
+
+  if (Modified) {
+    // Blocks created above start with no live-in list, which every later
+    // liveness query reads as "everything dead" — and several passes act on
+    // that answer. Recompute the blocks that have none; a block whose
+    // live-ins are genuinely empty recomputes back to empty.
+    SmallVector<MachineBasicBlock *, 8> NoLiveIns;
+    for (MachineBasicBlock &B : MF)
+      if (&B != &MF.front() && B.livein_empty())
+        NoLiveIns.push_back(&B);
+    fullyRecomputeLiveIns(NoLiveIns);
+  }
+
+  return Modified;
+}
+
+PreservedAnalyses
+Z80ExpandPseudoPass::run(MachineFunction &MF,
+                         MachineFunctionAnalysisManager &MFAM) {
+  if (!expandPseudos(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses();
 }

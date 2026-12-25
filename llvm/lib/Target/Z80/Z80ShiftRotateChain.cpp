@@ -30,15 +30,15 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/GlobalISel/Utils.h"
+#include "llvm/CodeGen/MFPropsModifier.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunction.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/Register.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetOpcodes.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
-#include "llvm/Pass.h"
 #include "llvm/Support/Debug.h"
 #include <optional>
 #include <utility>
@@ -49,29 +49,6 @@ STATISTIC(NumShiftsChained,
           "Number of shifts rewritten to chain off a shorter shift");
 
 using namespace llvm;
-
-namespace {
-
-class Z80ShiftRotateChain : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80ShiftRotateChain() : MachineFunctionPass(ID) {}
-
-protected:
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.setPreservesCFG();
-    AU.addRequired<MachineDominatorTreeWrapperPass>();
-    MachineFunctionPass::getAnalysisUsage(AU);
-  }
-
-  MachineFunctionProperties getRequiredProperties() const override {
-    return MachineFunctionProperties().setIsSSA();
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-};
-} // end anonymous namespace
 
 // Move PrevMI and the values it depends on up the dominance tree until it
 // dominates MI, all the way up to base.
@@ -99,7 +76,7 @@ static void ensureDominates(MachineDominatorTree &MDT, Register Base,
     ensureDominates(MDT, Base, *MRI.getUniqueVRegDef(ImmBase), PrevMI);
 }
 
-bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
+static bool chainShifts(MachineFunction &MF, MachineDominatorTree &MDT) {
   struct ChainEntry {
     MachineInstr *MI;
     unsigned Amount;
@@ -111,8 +88,6 @@ bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
                     << "\n\n");
 
   const MachineRegisterInfo &MRI = MF.getRegInfo();
-  MachineDominatorTree &MDT =
-      getAnalysis<MachineDominatorTreeWrapperPass>().getDomTree();
 
   Chains.resize(MRI.getNumVirtRegs());
   for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
@@ -186,11 +161,12 @@ bool Z80ShiftRotateChain::runOnMachineFunction(MachineFunction &MF) {
   return Changed;
 }
 
-char Z80ShiftRotateChain::ID = 0;
-
-INITIALIZE_PASS(Z80ShiftRotateChain, DEBUG_TYPE, "Z80 Shift/Rotate Chaining",
-                false, false)
-
-FunctionPass *llvm::createZ80ShiftRotateChainPass() {
-  return new Z80ShiftRotateChain();
+PreservedAnalyses
+Z80ShiftRotateChainPass::run(MachineFunction &MF,
+                             MachineFunctionAnalysisManager &MFAM) {
+  MFPropsModifier _(*this, MF);
+  auto &MDT = MFAM.getResult<MachineDominatorTreeAnalysis>(MF);
+  if (!chainShifts(MF, MDT))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses().preserveSet<CFGAnalyses>();
 }

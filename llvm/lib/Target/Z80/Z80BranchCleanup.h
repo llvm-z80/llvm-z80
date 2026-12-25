@@ -9,11 +9,18 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80BRANCHCLEANUP_H
 #define LLVM_LIB_TARGET_Z80_Z80BRANCHCLEANUP_H
 
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-MachineFunctionPass *createZ80BranchCleanupPass();
+class Z80BranchCleanupPass
+    : public OptionalPassInfoMixin<Z80BranchCleanupPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

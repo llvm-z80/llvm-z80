@@ -1,0 +1,56 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// This file is used as the registry of passes that are part of the Z80
+/// backend.
+///
+//===----------------------------------------------------------------------===//
+
+// NOTE: NO INCLUDE GUARD DESIRED!
+
+#ifndef MODULE_PASS
+#define MODULE_PASS(NAME, CREATE_PASS)
+#endif
+MODULE_PASS("z80-asm-printer-begin", Z80AsmPrinterBeginPass())
+MODULE_PASS("z80-asm-printer-end", Z80AsmPrinterEndPass())
+MODULE_PASS("z80-lower-thread-local", Z80LowerThreadLocalPass(*this))
+MODULE_PASS("z80-nonreentrant", Z80NonReentrantPass(*this))
+MODULE_PASS("z80-static-frame-alloc", Z80StaticFrameAllocPass())
+#undef MODULE_PASS
+
+#ifndef FUNCTION_PASS
+#define FUNCTION_PASS(NAME, CREATE_PASS)
+#endif
+FUNCTION_PASS("z80-check-unsupported", Z80CheckUnsupportedPass())
+FUNCTION_PASS("z80-narrow-mem-access", Z80NarrowMemAccessPass())
+#undef FUNCTION_PASS
+
+#ifndef LOOP_PASS
+#define LOOP_PASS(NAME, CREATE_PASS)
+#endif
+LOOP_PASS("z80-indexiv", Z80IndexIV())
+#undef LOOP_PASS
+
+#ifndef MACHINE_FUNCTION_PASS
+#define MACHINE_FUNCTION_PASS(NAME, CREATE_PASS)
+#endif
+MACHINE_FUNCTION_PASS("z80-acc-copies", Z80AccumulatorCopiesPass())
+MACHINE_FUNCTION_PASS("z80-asm-printer", Z80AsmPrinterPass())
+MACHINE_FUNCTION_PASS("z80-branch-cleanup", Z80BranchCleanupPass())
+MACHINE_FUNCTION_PASS("z80-expand-pseudo", Z80ExpandPseudoPass())
+MACHINE_FUNCTION_PASS("z80-fixup-implicit-defs", Z80FixupImplicitDefsPass())
+MACHINE_FUNCTION_PASS("z80-lower-select", Z80LowerSelectPass())
+MACHINE_FUNCTION_PASS("z80-postlegalizer-combiner",
+                      Z80PostLegalizerCombinerPass())
+MACHINE_FUNCTION_PASS("z80-pre-emit-peephole", Z80PreEmitPeepholePass())
+MACHINE_FUNCTION_PASS("z80-prelegalizer-combiner",
+                      Z80PreLegalizerCombinerPass())
+MACHINE_FUNCTION_PASS("z80-push-pop-spills", Z80PushPopSpillsPass())
+MACHINE_FUNCTION_PASS("z80-shift-rotate-chain", Z80ShiftRotateChainPass())
+#undef MACHINE_FUNCTION_PASS

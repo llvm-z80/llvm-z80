@@ -23,20 +23,18 @@
 
 #include "Z80NarrowMemAccess.h"
 
-#include "Z80.h"
 #include "Z80InstrInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/IR/Analysis.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
-#include "llvm/InitializePasses.h"
-#include "llvm/Pass.h"
 #include "llvm/Transforms/Utils/Local.h"
 
 #define DEBUG_TYPE "z80-narrow-mem-access"
@@ -355,54 +353,35 @@ bool narrowLoad(LoadInst *L, const DataLayout &DL,
   return true;
 }
 
-class Z80NarrowMemAccess : public FunctionPass {
-public:
-  static char ID;
-
-  Z80NarrowMemAccess() : FunctionPass(ID) {
-    llvm::initializeZ80NarrowMemAccessPass(*PassRegistry::getPassRegistry());
-  }
-
-  StringRef getPassName() const override {
-    return "Z80 narrow wide memory access";
-  }
-
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.setPreservesCFG();
-  }
-
-  bool runOnFunction(Function &F) override {
-    if (skipFunction(F))
-      return false;
-    const DataLayout &DL = F.getDataLayout();
-
-    // Stores first: they turn their loads' remaining uses into byte
-    // extracts, which the loads then take over.
-    SmallVector<StoreInst *, 16> Stores;
-    for (Instruction &I : instructions(F))
-      if (auto *S = dyn_cast<StoreInst>(&I))
-        Stores.push_back(S);
-    bool Changed = false;
-    for (StoreInst *S : Stores)
-      Changed |= narrowStore(S, DL);
-
-    SmallVector<LoadInst *, 16> Loads;
-    for (Instruction &I : instructions(F))
-      if (auto *L = dyn_cast<LoadInst>(&I))
-        Loads.push_back(L);
-    while (!Loads.empty())
-      Changed |= narrowLoad(Loads.pop_back_val(), DL, Loads);
-    return Changed;
-  }
-};
-
 } // namespace
 
-char Z80NarrowMemAccess::ID = 0;
+static bool narrowMemAccess(Function &F) {
+  const DataLayout &DL = F.getDataLayout();
 
-INITIALIZE_PASS(Z80NarrowMemAccess, DEBUG_TYPE, "Z80 narrow wide memory access",
-                false, false)
+  // Stores first: they turn their loads' remaining uses into byte
+  // extracts, which the loads then take over.
+  SmallVector<StoreInst *, 16> Stores;
+  for (Instruction &I : instructions(F))
+    if (auto *S = dyn_cast<StoreInst>(&I))
+      Stores.push_back(S);
+  bool Changed = false;
+  for (StoreInst *S : Stores)
+    Changed |= narrowStore(S, DL);
 
-FunctionPass *llvm::createZ80NarrowMemAccessPass() {
-  return new Z80NarrowMemAccess();
+  SmallVector<LoadInst *, 16> Loads;
+  for (Instruction &I : instructions(F))
+    if (auto *L = dyn_cast<LoadInst>(&I))
+      Loads.push_back(L);
+  while (!Loads.empty())
+    Changed |= narrowLoad(Loads.pop_back_val(), DL, Loads);
+  return Changed;
+}
+
+PreservedAnalyses Z80NarrowMemAccessPass::run(Function &F,
+                                              FunctionAnalysisManager &FAM) {
+  if (!narrowMemAccess(F))
+    return PreservedAnalyses::all();
+  PreservedAnalyses PA;
+  PA.preserveSet<CFGAnalyses>();
+  return PA;
 }

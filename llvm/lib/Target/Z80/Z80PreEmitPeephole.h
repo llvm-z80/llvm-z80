@@ -13,11 +13,18 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80PREEMITPEEPHOLE_H
 #define LLVM_LIB_TARGET_Z80_Z80PREEMITPEEPHOLE_H
 
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-MachineFunctionPass *createZ80PreEmitPeepholePass();
+class Z80PreEmitPeepholePass
+    : public OptionalPassInfoMixin<Z80PreEmitPeepholePass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

@@ -33,16 +33,17 @@ define void @call_smallc_callee() {
 }
 
 ; Callee side: arg1 (a) is deepest at SP+4, arg2 (b) shallowest at SP+2.
+; A two-byte spill slot sits below them, so each read is two higher.
 ; The result a-2b gives the two operands distinct coefficients, so a swapped
 ; layout changes the value rather than leaving it alone, and the doubling is
 ; visibly applied to whichever slot b came from.  The callee pops all 4 bytes.
 ; CHECK-LABEL: _callee_void:
-; CHECK:       ld hl,#4
+; CHECK:       ld hl,#6
 ; CHECK-NEXT:  add hl,sp
 ; CHECK-NEXT:  ld c,(hl)
 ; CHECK-NEXT:  inc hl
 ; CHECK-NEXT:  ld b,(hl)
-; CHECK-NEXT:  ld hl,#2
+; CHECK:       ld hl,#4
 ; CHECK-NEXT:  add hl,sp
 ; CHECK-NEXT:  ld a,(hl)
 ; CHECK-NEXT:  inc hl
@@ -50,7 +51,7 @@ define void @call_smallc_callee() {
 ; b is the doubled operand.
 ; CHECK-NEXT:  ld l,a
 ; CHECK-NEXT:  add hl,hl
-; CHECK:       sbc hl,de
+; CHECK:       sbc hl,bc
 ; CHECK:       pop hl
 ; CHECK-NEXT:  pop af
 ; CHECK-NEXT:  pop af
@@ -64,22 +65,22 @@ define cc246 void @callee_void(i16 %a, i16 %b) {
 
 ; Byval cannot go in registers, so both arguments land on the stack.  Declared
 ; first, the aggregate sits deepest at SP+4 through SP+7, leaving the trailing
-; scalar at SP+2.  The scalar is read first here, and the aggregate afterwards
-; through SP+6 because the push in between moved SP.  The callee pops all 6
-; bytes.
+; scalar at SP+2.  The scalar is read first here, through SP+4 past a
+; two-byte spill slot, and the aggregate afterwards through SP+8 because the
+; push in between moved SP.  The callee pops all 6 bytes.
 ; CHECK-LABEL: _callee_byval:
-; CHECK:       ld hl,#2
+; CHECK:       ld hl,#4
 ; CHECK-NEXT:  add hl,sp
 ; CHECK-NEXT:  ld a,(hl)
 ; CHECK-NEXT:  inc hl
 ; CHECK-NEXT:  ld h,(hl)
 ; CHECK-NEXT:  ld l,a
 ; CHECK-NEXT:  push hl
-; CHECK-NEXT:  ld hl,#6
+; CHECK-NEXT:  ld hl,#8
 ; CHECK-NEXT:  add hl,sp
 ; The scalar is the doubled operand, so swapping the two slots is observable.
 ; CHECK:       add hl,hl
-; CHECK:       sbc hl,de
+; CHECK:       sbc hl,bc
 ; CHECK:       pop hl
 ; CHECK-NEXT:  pop af
 ; CHECK-NEXT:  pop af

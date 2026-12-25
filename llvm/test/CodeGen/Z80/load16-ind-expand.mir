@@ -1,5 +1,5 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=post-ra-pseudos %s -o - | FileCheck %s --check-prefixes=CHECK,Z80
-# RUN: llc -verify-machineinstrs -mtriple=sm83 -run-pass=post-ra-pseudos %s -o - | FileCheck %s --check-prefixes=CHECK,SM83
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=post-ra-pseudos %s -o - | FileCheck %s --check-prefixes=CHECK,Z80
+# RUN: llc -verify-machineinstrs -mtriple=sm83 -passes=post-ra-pseudos %s -o - | FileCheck %s --check-prefixes=CHECK,SM83
 #
 # Expansion of LOAD16_IND and STORE16_IND.
 

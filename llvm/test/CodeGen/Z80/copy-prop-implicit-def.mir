@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=machine-cp \
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=machine-cp \
 # RUN:     -mcp-use-is-copy-instr %s -o - | FileCheck %s
 #
 # A byte move that also defines the pair it belongs to is not offered to copy

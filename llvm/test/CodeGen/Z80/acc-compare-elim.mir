@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=peephole-opt %s -o - \
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=peephole-opt %s -o - \
 # RUN:   | FileCheck %s
 #
 # A test of a byte against zero is dropped where the instruction that computed

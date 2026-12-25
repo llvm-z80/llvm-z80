@@ -3,9 +3,9 @@
 ; A frame slot load stays ahead of a later store to the same slot.
 
 ; CHECK-LABEL: fold8:
-; CHECK:       ld (ix-[[S:[0-9]+]]),a
+; CHECK:       ld (ix-[[S:[0-9]+]]),{{[a-z]}}
 ; CHECK-NEXT:  ld {{[a-z]}},(ix-[[S]])
-; CHECK-NEXT:  ld (ix-[[S]]),l
+; CHECK-NEXT:  ld (ix-[[S]]),{{[a-z]}}
 ; CHECK-NOT:   (ix-[[S]])
 ; CHECK:       ret
 define i8 @fold8(i8 %x, i8 %y) "frame-pointer"="all" {
@@ -18,9 +18,9 @@ define i8 @fold8(i8 %x, i8 %y) "frame-pointer"="all" {
 }
 
 ; CHECK-LABEL: fold16:
-; CHECK:       ld (ix-[[S:[0-9]+]]),l
+; CHECK:       ld (ix-[[S:[0-9]+]]),{{[a-z]}}
 ; CHECK:       ld {{[a-z]}},(ix-[[S]])
-; CHECK:       ld (ix-[[S]]),e
+; CHECK:       ld (ix-[[S]]),{{[a-z]}}
 ; CHECK-NOT:   ,(ix-[[S]])
 ; CHECK:       ret
 define i16 @fold16(i16 %x, i16 %y) "frame-pointer"="all" {

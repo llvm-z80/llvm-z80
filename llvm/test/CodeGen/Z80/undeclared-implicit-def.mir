@@ -1,4 +1,4 @@
-# RUN: llc -mtriple=z80 -run-pass=z80-fixup-implicit-defs %s -o - | FileCheck %s
+# RUN: llc -mtriple=z80 -passes=z80-fixup-implicit-defs %s -o - | FileCheck %s
 #
 # Lowering a pair copy leaves every implicit def the copy carried on the last
 # byte move, so a move can claim to write the byte its predecessor wrote. The

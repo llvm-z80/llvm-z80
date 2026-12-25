@@ -1,4 +1,4 @@
-# RUN: llc -mtriple=sm83 -z80-static-frames=false -run-pass=prolog-epilog \
+# RUN: llc -mtriple=sm83 -z80-static-frames=false -passes=prolog-epilog \
 # RUN:   -verify-machineinstrs %s -o - | FileCheck %s
 #
 # The spill sits between the DEC that sets the flags and the branch that

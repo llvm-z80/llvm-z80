@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-shift-rotate-chain %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=z80-shift-rotate-chain %s -o - | FileCheck %s
 #
 # Shifts of the same value by constant amounts continue from the next smaller
 # shift of the same kind when both amounts are in the same byte. The smaller

@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-branch-cleanup %s -o - \
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=z80-branch-cleanup %s -o - \
 # RUN:   | FileCheck %s
 
 ---

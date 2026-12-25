@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=prolog-epilog %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=prolog-epilog %s -o - | FileCheck %s
 #
 # Whether an 8-bit ALU operation can reach its frame slot is settled once the
 # frame is laid out, so the expansion picks the addressing mode: IX+d where

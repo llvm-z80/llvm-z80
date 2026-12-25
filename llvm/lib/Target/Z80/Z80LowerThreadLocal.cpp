@@ -24,34 +24,14 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
-#include "llvm/Pass.h"
 #include "llvm/Target/TargetMachine.h"
 
 #define DEBUG_TYPE "z80-lower-thread-local"
 
 using namespace llvm;
 
-namespace {
-
-class Z80LowerThreadLocal : public ModulePass {
-  const TargetMachine *TM = nullptr;
-
-public:
-  static char ID;
-  Z80LowerThreadLocal() : ModulePass(ID) {}
-  Z80LowerThreadLocal(const TargetMachine &TM) : ModulePass(ID), TM(&TM) {}
-
-  StringRef getPassName() const override {
-    return "Z80 thread-local variable lowering";
-  }
-
-  bool runOnModule(Module &M) override;
-};
-
-} // namespace
-
-bool Z80LowerThreadLocal::runOnModule(Module &M) {
-  const bool Emulated = TM && TM->useEmulatedTLS();
+static bool lowerThreadLocals(Module &M, const TargetMachine &TM) {
+  const bool Emulated = TM.useEmulatedTLS();
 
   SmallVector<GlobalValue *, 4> ThreadLocals;
   for (GlobalValue &GV : M.global_values())
@@ -98,11 +78,8 @@ bool Z80LowerThreadLocal::runOnModule(Module &M) {
   return Changed;
 }
 
-char Z80LowerThreadLocal::ID = 0;
-
-INITIALIZE_PASS(Z80LowerThreadLocal, DEBUG_TYPE,
-                "Z80 thread-local variable lowering", false, false)
-
-ModulePass *llvm::createZ80LowerThreadLocalPass(const TargetMachine &TM) {
-  return new Z80LowerThreadLocal(TM);
+PreservedAnalyses Z80LowerThreadLocalPass::run(Module &M,
+                                               ModuleAnalysisManager &MAM) {
+  return lowerThreadLocals(M, TM) ? PreservedAnalyses::none()
+                                  : PreservedAnalyses::all();
 }

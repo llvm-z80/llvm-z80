@@ -26,6 +26,7 @@ add_llvm_target(Z80CodeGen
   Z80BranchCleanup.cpp
   Z80CallLowering.cpp
   Z80CheckUnsupported.cpp
+  Z80CodeGenPassBuilder.cpp
   Z80PreLegalizerCombiner.cpp
   Z80PostLegalizerCombiner.cpp
   Z80ExpandPseudo.cpp

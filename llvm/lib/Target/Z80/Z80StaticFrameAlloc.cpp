@@ -28,12 +28,10 @@
 #include "llvm/Analysis/CallGraph.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
-#include "llvm/CodeGen/MachineModuleInfo.h"
+#include "llvm/CodeGen/MachineFunctionAnalysis.h"
 #include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Module.h"
-#include "llvm/InitializePasses.h"
-#include "llvm/Pass.h"
 
 #define DEBUG_TYPE "z80-static-frame-alloc"
 
@@ -42,39 +40,19 @@ STATISTIC(NumFrameIndicesResolved,
 
 using namespace llvm;
 
-namespace {
-
-class Z80StaticFrameAlloc : public ModulePass {
-public:
-  static char ID;
-  Z80StaticFrameAlloc() : ModulePass(ID) {}
-
-  StringRef getPassName() const override {
-    return "Z80 static frame allocation";
-  }
-
-  bool runOnModule(Module &M) override;
-
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.addRequired<MachineModuleInfoWrapperPass>();
-    AU.addPreserved<MachineModuleInfoWrapperPass>();
-    AU.addRequired<CallGraphWrapperPass>();
-  }
-};
-
-} // namespace
+using GetMFFn = function_ref<MachineFunction *(const Function &)>;
 
 // Calls that the register allocator introduced (libcalls, byte-wise runtime
 // helpers) appear only in the machine code, as calls to plain symbols. When
 // such a symbol resolves to a function in this module, mirror the edge into
 // the call graph so the layout sees it.
-static void addSymbolCallEdges(CallGraph &CG, const MachineModuleInfo &MMI) {
+static void addSymbolCallEdges(CallGraph &CG, GetMFFn GetMF) {
   Module &M = CG.getModule();
   for (auto &KV : CG) {
     CallGraphNode &CGN = *KV.second;
     if (!CGN.getFunction())
       continue;
-    MachineFunction *MF = MMI.getMachineFunction(*CGN.getFunction());
+    MachineFunction *MF = GetMF(*CGN.getFunction());
     if (!MF)
       continue;
     for (const MachineBasicBlock &MBB : *MF)
@@ -88,7 +66,7 @@ static void addSymbolCallEdges(CallGraph &CG, const MachineModuleInfo &MMI) {
           Function *Callee =
               GV ? dyn_cast<Function>(GV->stripPointerCastsAndAliases())
                  : nullptr;
-          if (Callee && MMI.getMachineFunction(*Callee))
+          if (Callee && GetMF(*Callee))
             CGN.addCalledFunction(nullptr, CG[Callee]);
         }
       }
@@ -103,19 +81,18 @@ static void addExternalEdges(CallGraph &CG) {
       CG.getCallsExternalNode()->addCalledFunction(nullptr, KV.second);
 }
 
-bool Z80StaticFrameAlloc::runOnModule(Module &M) {
-  auto &MMI = getAnalysis<MachineModuleInfoWrapperPass>().getMMI();
-  auto &CG = getAnalysis<CallGraphWrapperPass>().getCallGraph();
+static bool allocateStaticFrames(Module &M, GetMFFn GetMF) {
+  CallGraph CG(M);
 
   removeInlineAsmCallEdges(CG);
-  addSymbolCallEdges(CG, MMI);
+  addSymbolCallEdges(CG, GetMF);
   addExternalEdges(CG);
 
   const auto StaticSizeOf = [&](const CallGraphNode *CGN) -> uint64_t {
     Function *F = CGN->getFunction();
     if (!F)
       return 0;
-    MachineFunction *MF = MMI.getMachineFunction(*F);
+    MachineFunction *MF = GetMF(*F);
     if (!MF)
       return 0;
     const auto &TFL = *MF->getSubtarget<Z80Subtarget>().getFrameLowering();
@@ -204,7 +181,7 @@ bool Z80StaticFrameAlloc::runOnModule(Module &M) {
       Function *F = CGN->getFunction();
       if (!F)
         continue;
-      MachineFunction *MF = MMI.getMachineFunction(*F);
+      MachineFunction *MF = GetMF(*F);
       if (!MF)
         continue;
       uint64_t Size = StaticSizeOf(CGN);
@@ -235,15 +212,19 @@ bool Z80StaticFrameAlloc::runOnModule(Module &M) {
   return Changed;
 }
 
-char Z80StaticFrameAlloc::ID = 0;
+PreservedAnalyses Z80StaticFrameAllocPass::run(Module &M,
+                                               ModuleAnalysisManager &MAM) {
+  FunctionAnalysisManager &FAM =
+      MAM.getResult<FunctionAnalysisManagerModuleProxy>(M).getManager();
+  auto GetMF = [&FAM](const Function &F) -> MachineFunction * {
+    auto *MFA =
+        FAM.getCachedResult<MachineFunctionAnalysis>(const_cast<Function &>(F));
+    return MFA ? &MFA->getMF() : nullptr;
+  };
+  if (!allocateStaticFrames(M, GetMF))
+    return PreservedAnalyses::all();
 
-INITIALIZE_PASS_BEGIN(Z80StaticFrameAlloc, DEBUG_TYPE,
-                      "Z80 static frame allocation", false, false)
-INITIALIZE_PASS_DEPENDENCY(MachineModuleInfoWrapperPass)
-INITIALIZE_PASS_DEPENDENCY(CallGraphWrapperPass)
-INITIALIZE_PASS_END(Z80StaticFrameAlloc, DEBUG_TYPE,
-                    "Z80 static frame allocation", false, false)
-
-ModulePass *llvm::createZ80StaticFrameAllocPass() {
-  return new Z80StaticFrameAlloc();
+  PreservedAnalyses PA;
+  PA.preserve<FunctionAnalysisManagerModuleProxy>();
+  return PA;
 }

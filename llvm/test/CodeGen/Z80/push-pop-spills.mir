@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-push-pop-spills %s -o - \
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=z80-push-pop-spills %s -o - \
 # RUN:   | FileCheck %s
 #
 # Spill slots accessed in stack order become SPILL_PUSH and SPILL_POP.
