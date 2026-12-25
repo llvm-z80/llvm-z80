@@ -20,7 +20,6 @@
 #include "Z80BranchCleanup.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
-#include "Z80.h"
 #include "Z80OpcodeUtils.h"
 #include "Z80Subtarget.h"
 
@@ -28,6 +27,7 @@
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstr.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 
 #define DEBUG_TYPE "z80-branch-cleanup"
 
@@ -39,21 +39,6 @@ STATISTIC(NumCondTailCalls,
 STATISTIC(NumJumpsToNext, "Number of jumps to the next block removed");
 
 using namespace llvm;
-
-namespace {
-
-class Z80BranchCleanup : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80BranchCleanup() : MachineFunctionPass(ID) {
-    initializeZ80BranchCleanupPass(*PassRegistry::getPassRegistry());
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-};
-
-} // namespace
 
 /// The JP cc with the condition of the conditional JR \p BrOpc, or 0.
 static unsigned getCondJPOpcode(unsigned BrOpc) {
@@ -171,7 +156,7 @@ static bool removeJumpToNext(MachineBasicBlock &MBB) {
   return true;
 }
 
-bool Z80BranchCleanup::runOnMachineFunction(MachineFunction &MF) {
+static bool cleanupBranches(MachineFunction &MF) {
   const auto &STI = MF.getSubtarget<Z80Subtarget>();
   const auto *TII = STI.getInstrInfo();
   bool Changed = false;
@@ -212,11 +197,10 @@ bool Z80BranchCleanup::runOnMachineFunction(MachineFunction &MF) {
   return Changed;
 }
 
-char Z80BranchCleanup::ID = 0;
-
-INITIALIZE_PASS(Z80BranchCleanup, DEBUG_TYPE,
-                "Clean up Z80 branches after relaxation", false, false)
-
-MachineFunctionPass *llvm::createZ80BranchCleanupPass() {
-  return new Z80BranchCleanup();
+PreservedAnalyses
+Z80BranchCleanupPass::run(MachineFunction &MF,
+                          MachineFunctionAnalysisManager &MFAM) {
+  if (!cleanupBranches(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses();
 }

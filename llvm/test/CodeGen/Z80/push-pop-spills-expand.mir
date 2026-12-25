@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=post-ra-pseudos %s -o - \
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=post-ra-pseudos %s -o - \
 # RUN:   | FileCheck %s
 #
 # SPILL_PUSH and SPILL_POP lower to the PUSH and POP of the same register.

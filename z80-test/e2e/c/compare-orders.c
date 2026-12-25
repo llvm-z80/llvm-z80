@@ -1,5 +1,6 @@
-// At -O0 the code of this test reaches 0x8000, the default start of sdcc data.
-// RUN: %cc %s -o %t %if sdcc %{-Wl,-b,_DATA=0xc000%}
+// At -O0 the code of this test reaches past 0xc000.
+// So sdcc data should start at 0xe000.
+// RUN: %cc %s -o %t %if sdcc %{-Wl,-b,_DATA=0xe000%}
 // RUN: %run --expect-result=0x07FF %t
 
 /* Ordered comparisons of 8, 16 and 32-bit values against constants and

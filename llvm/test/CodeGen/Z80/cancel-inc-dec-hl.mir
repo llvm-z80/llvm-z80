@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=z80-pre-emit-peephole %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=z80-pre-emit-peephole %s -o - | FileCheck %s
 #
 # DEC HL ... INC HL with no use of HL between them cancels out.
 

@@ -22,12 +22,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
-#include "llvm/InitializePasses.h"
-#include "llvm/Pass.h"
-#include "llvm/PassRegistry.h"
 #include "llvm/Support/CommandLine.h"
-
-#include "Z80.h"
 
 #define DEBUG_TYPE "z80-check-unsupported"
 
@@ -43,13 +38,6 @@ static cl::opt<unsigned> WarnStackAlignPadding(
              "reaches this many bytes (0 disables the warning)"),
     cl::init(1), cl::Hidden);
 
-namespace {
-
-/// Report IR constructs this backend does not support as proper errors.
-/// asm goto has no GlobalISel lowering (the IR translator refuses inline-asm
-/// callbr) and would otherwise surface as an internal backend error; the
-/// callbr is replaced with its fallthrough edge so compilation reaches the
-/// diagnostic cleanly.
 // True when one of the constraint's alternative codes lets the operand live
 // in a register.
 static bool hasRegisterAlternative(const InlineAsm::ConstraintInfo &C) {
@@ -332,91 +320,81 @@ static bool lowerOverAlignedAllocas(Function &F, const DataLayout &DL) {
   return Changed;
 }
 
-class Z80CheckUnsupported : public FunctionPass {
-public:
-  static char ID;
-  Z80CheckUnsupported() : FunctionPass(ID) {
-    llvm::initializeZ80CheckUnsupportedPass(*PassRegistry::getPassRegistry());
+/// Report IR constructs this backend does not support as proper errors.
+/// asm goto has no GlobalISel lowering (the IR translator refuses inline-asm
+/// callbr) and would otherwise surface as an internal backend error; the
+/// callbr is replaced with its fallthrough edge so compilation reaches the
+/// diagnostic cleanly.
+static bool checkUnsupported(Function &F) {
+  // Atomic read-modify-write has no honest implementation here: nothing
+  // stops an interrupt handler between the load and the store, and the
+  // interrupt state cannot be reliably saved and restored to close that
+  // window (IFF1 is unreadable without the NMI erratum, SM83's IME is
+  // unreadable entirely). Refuse rather than pretend.
+  SmallVector<Instruction *, 2> Atomics;
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB)
+      if (isa<AtomicRMWInst>(I) || isa<AtomicCmpXchgInst>(I))
+        Atomics.push_back(&I);
+  for (Instruction *I : Atomics) {
+    F.getContext().diagnose(DiagnosticInfoUnsupported(
+        F, "atomic read-modify-write operations are not supported",
+        I->getDebugLoc()));
+    if (!I->getType()->isVoidTy())
+      I->replaceAllUsesWith(PoisonValue::get(I->getType()));
+    I->eraseFromParent();
   }
-  StringRef getPassName() const override {
-    return "Z80 unsupported construct check";
+
+  SmallVector<CallBrInst *, 2> AsmGotos;
+  for (BasicBlock &BB : F)
+    if (auto *CBR = dyn_cast<CallBrInst>(BB.getTerminator()))
+      if (CBR->isInlineAsm())
+        AsmGotos.push_back(CBR);
+
+  for (CallBrInst *CBR : AsmGotos) {
+    F.getContext().diagnose(DiagnosticInfoUnsupported(
+        F, "asm goto is not supported", CBR->getDebugLoc()));
+
+    BasicBlock *Parent = CBR->getParent();
+    BasicBlock *DefaultDest = CBR->getDefaultDest();
+    // Every entry in the indirect list is its own edge with its own PHI
+    // entry, even when it repeats a block or the default destination.
+    // The replacing branch keeps exactly one edge (the default), so drop
+    // one PHI entry per indirect entry.
+    for (BasicBlock *Ind : CBR->getIndirectDests())
+      Ind->removePredecessor(Parent);
+    if (!CBR->getType()->isVoidTy())
+      CBR->replaceAllUsesWith(PoisonValue::get(CBR->getType()));
+    UncondBrInst::Create(DefaultDest, CBR->getIterator());
+    CBR->eraseFromParent();
   }
-  bool runOnFunction(Function &F) override {
-    // Atomic read-modify-write has no honest implementation here: nothing
-    // stops an interrupt handler between the load and the store, and the
-    // interrupt state cannot be reliably saved and restored to close that
-    // window (IFF1 is unreadable without the NMI erratum, SM83's IME is
-    // unreadable entirely). Refuse rather than pretend.
-    SmallVector<Instruction *, 2> Atomics;
-    for (BasicBlock &BB : F)
-      for (Instruction &I : BB)
-        if (isa<AtomicRMWInst>(I) || isa<AtomicCmpXchgInst>(I))
-          Atomics.push_back(&I);
-    for (Instruction *I : Atomics) {
-      F.getContext().diagnose(DiagnosticInfoUnsupported(
-          F, "atomic read-modify-write operations are not supported",
-          I->getDebugLoc()));
-      if (!I->getType()->isVoidTy())
-        I->replaceAllUsesWith(PoisonValue::get(I->getType()));
-      I->eraseFromParent();
-    }
 
-    SmallVector<CallBrInst *, 2> AsmGotos;
-    for (BasicBlock &BB : F)
-      if (auto *CBR = dyn_cast<CallBrInst>(BB.getTerminator()))
-        if (CBR->isInlineAsm())
-          AsmGotos.push_back(CBR);
+  bool Changed = !Atomics.empty() || !AsmGotos.empty();
+  Changed |= rewriteIndirectAsmOutputs(F);
 
-    for (CallBrInst *CBR : AsmGotos) {
-      F.getContext().diagnose(DiagnosticInfoUnsupported(
-          F, "asm goto is not supported", CBR->getDebugLoc()));
+  const DataLayout &DL = F.getParent()->getDataLayout();
+  Changed |= lowerOverAlignedAllocas(F, DL);
 
-      BasicBlock *Parent = CBR->getParent();
-      BasicBlock *DefaultDest = CBR->getDefaultDest();
-      // Every entry in the indirect list is its own edge with its own PHI
-      // entry, even when it repeats a block or the default destination.
-      // The replacing branch keeps exactly one edge (the default), so drop
-      // one PHI entry per indirect entry.
-      for (BasicBlock *Ind : CBR->getIndirectDests())
-        Ind->removePredecessor(Parent);
-      if (!CBR->getType()->isVoidTy())
-        CBR->replaceAllUsesWith(PoisonValue::get(CBR->getType()));
-      UncondBrInst::Create(DefaultDest, CBR->getIterator());
-      CBR->eraseFromParent();
-    }
-
-    bool Changed = !Atomics.empty() || !AsmGotos.empty();
-    Changed |= rewriteIndirectAsmOutputs(F);
-
-    const DataLayout &DL = F.getParent()->getDataLayout();
-    Changed |= lowerOverAlignedAllocas(F, DL);
-
-    SmallVector<CallInst *, 2> WideAsm;
-    for (BasicBlock &BB : F)
-      for (Instruction &I : BB)
-        if (auto *CI = dyn_cast<CallInst>(&I))
-          if (CI->isInlineAsm() && hasWideDirectOperand(*CI, DL))
-            WideAsm.push_back(CI);
-    for (CallInst *CI : WideAsm) {
-      F.getContext().diagnose(DiagnosticInfoUnsupported(
-          F, "unsupported inline asm operand: value wider than 16 bits",
-          CI->getDebugLoc()));
-      if (!CI->getType()->isVoidTy())
-        CI->replaceAllUsesWith(PoisonValue::get(CI->getType()));
-      CI->eraseFromParent();
-      Changed = true;
-    }
-    return Changed;
+  SmallVector<CallInst *, 2> WideAsm;
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB)
+      if (auto *CI = dyn_cast<CallInst>(&I))
+        if (CI->isInlineAsm() && hasWideDirectOperand(*CI, DL))
+          WideAsm.push_back(CI);
+  for (CallInst *CI : WideAsm) {
+    F.getContext().diagnose(DiagnosticInfoUnsupported(
+        F, "unsupported inline asm operand: value wider than 16 bits",
+        CI->getDebugLoc()));
+    if (!CI->getType()->isVoidTy())
+      CI->replaceAllUsesWith(PoisonValue::get(CI->getType()));
+    CI->eraseFromParent();
+    Changed = true;
   }
-};
+  return Changed;
+}
 
-} // namespace
-
-char Z80CheckUnsupported::ID = 0;
-
-INITIALIZE_PASS(Z80CheckUnsupported, DEBUG_TYPE,
-                "Z80 unsupported construct check", false, false)
-
-FunctionPass *llvm::createZ80CheckUnsupportedPass() {
-  return new Z80CheckUnsupported();
+PreservedAnalyses Z80CheckUnsupportedPass::run(Function &F,
+                                               FunctionAnalysisManager &FAM) {
+  return checkUnsupported(F) ? PreservedAnalyses::none()
+                             : PreservedAnalyses::all();
 }

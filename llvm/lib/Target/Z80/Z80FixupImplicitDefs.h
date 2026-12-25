@@ -13,11 +13,22 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80FIXUPIMPLICITDEFS_H
 #define LLVM_LIB_TARGET_Z80_Z80FIXUPIMPLICITDEFS_H
 
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/CodeGen/MachineFunctionProperties.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-MachineFunctionPass *createZ80FixupImplicitDefsPass();
+class Z80FixupImplicitDefsPass
+    : public RequiredPassInfoMixin<Z80FixupImplicitDefsPass> {
+public:
+  MachineFunctionProperties getRequiredProperties() const {
+    return MachineFunctionProperties().setNoVRegs();
+  }
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

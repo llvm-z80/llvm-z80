@@ -24,11 +24,9 @@
 #include "llvm/CodeGen/GlobalISel/Utils.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunction.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/Register.h"
-#include "llvm/CodeGen/TargetPassConfig.h"
 #include "llvm/CodeGenTypes/LowLevelType.h"
-#include "llvm/Pass.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
@@ -139,21 +137,6 @@ private:
 #include "Z80GenPreLegalizeGICombiner.inc"
 #undef GET_GICOMBINER_IMPL
 
-class Z80PreLegalizerCombiner : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80PreLegalizerCombiner();
-
-  StringRef getPassName() const override { return "Z80PreLegalizerCombiner"; }
-
-protected:
-  bool runOnMachineFunction(MachineFunction &MF) override;
-  void getAnalysisUsage(AnalysisUsage &AU) const override;
-
-private:
-  Z80PreLegalizerCombinerImplRuleConfig RuleConfig;
-};
 } // end anonymous namespace
 
 Z80PreLegalizerCombinerImpl::Z80PreLegalizerCombinerImpl(
@@ -170,41 +153,25 @@ Z80PreLegalizerCombinerImpl::Z80PreLegalizerCombinerImpl(
 {
 }
 
-void Z80PreLegalizerCombiner::getAnalysisUsage(AnalysisUsage &AU) const {
-  AU.addRequired<TargetPassConfig>();
-  AU.setPreservesCFG();
-  getSelectionDAGFallbackAnalysisUsage(AU);
-  AU.addRequired<GISelValueTrackingAnalysisLegacy>();
-  AU.addPreserved<GISelValueTrackingAnalysisLegacy>();
-  AU.addRequired<MachineDominatorTreeWrapperPass>();
-  AU.addRequired<GISelCSEAnalysisWrapperPass>();
-  AU.addPreserved<GISelCSEAnalysisWrapperPass>();
-  MachineFunctionPass::getAnalysisUsage(AU);
-}
-
-Z80PreLegalizerCombiner::Z80PreLegalizerCombiner() : MachineFunctionPass(ID) {
-  if (!RuleConfig.parseCommandLineOption())
-    reportFatalUsageError("Invalid rule identifier");
-}
-
-bool Z80PreLegalizerCombiner::runOnMachineFunction(MachineFunction &MF) {
+PreservedAnalyses
+Z80PreLegalizerCombinerPass::run(MachineFunction &MF,
+                                 MachineFunctionAnalysisManager &MFAM) {
   if (MF.getProperties().hasFailedISel())
-    return false;
+    return PreservedAnalyses::all();
   const Function &F = MF.getFunction();
-  bool EnableOpt =
-      MF.getTarget().getOptLevel() != CodeGenOptLevel::None && !skipFunction(F);
+  bool EnableOpt = MF.getTarget().getOptLevel() != CodeGenOptLevel::None &&
+                   !F.hasOptNone() && !shouldSkipOptimizationForOptBisect(F);
 
   const Z80Subtarget &ST = MF.getSubtarget<Z80Subtarget>();
   const auto *LI = ST.getLegalizerInfo();
 
-  GISelValueTracking *VT =
-      &getAnalysis<GISelValueTrackingAnalysisLegacy>().get(MF);
-  MachineDominatorTree *MDT =
-      &getAnalysis<MachineDominatorTreeWrapperPass>().getDomTree();
-  TargetPassConfig *TPC = &getAnalysis<TargetPassConfig>();
-  GISelCSEAnalysisWrapper &Wrapper =
-      getAnalysis<GISelCSEAnalysisWrapperPass>().getCSEWrapper();
-  auto *CSEInfo = &Wrapper.get(TPC->getCSEConfig());
+  Z80PreLegalizerCombinerImplRuleConfig RuleConfig;
+  if (!RuleConfig.parseCommandLineOption())
+    reportFatalUsageError("Invalid rule identifier");
+
+  GISelValueTracking *VT = &MFAM.getResult<GISelValueTrackingAnalysis>(MF);
+  MachineDominatorTree *MDT = &MFAM.getResult<MachineDominatorTreeAnalysis>(MF);
+  GISelCSEInfo *CSEInfo = MFAM.getResult<GISelCSEAnalysis>(MF).get();
 
   CombinerInfo CInfo(/*AllowIllegalOps*/ true, /*ShouldLegalizeIllegal*/ false,
                      /*LegalizerInfo*/ nullptr, EnableOpt, F.hasOptSize(),
@@ -214,20 +181,10 @@ bool Z80PreLegalizerCombiner::runOnMachineFunction(MachineFunction &MF) {
   CInfo.EnableFullDCE = true;
   Z80PreLegalizerCombinerImpl Impl(MF, CInfo, *VT, CSEInfo, RuleConfig, ST, MDT,
                                    LI);
-  return Impl.combineMachineInstrs();
-}
-
-char Z80PreLegalizerCombiner::ID = 0;
-INITIALIZE_PASS_BEGIN(Z80PreLegalizerCombiner, DEBUG_TYPE,
-                      "Combine Z80 machine instrs before legalization", false,
-                      false)
-INITIALIZE_PASS_DEPENDENCY(TargetPassConfig)
-INITIALIZE_PASS_DEPENDENCY(GISelValueTrackingAnalysisLegacy)
-INITIALIZE_PASS_DEPENDENCY(GISelCSEAnalysisWrapperPass)
-INITIALIZE_PASS_END(Z80PreLegalizerCombiner, DEBUG_TYPE,
-                    "Combine Z80 machine instrs before legalization", false,
-                    false)
-
-FunctionPass *llvm::createZ80PreLegalizerCombiner() {
-  return new Z80PreLegalizerCombiner();
+  if (!Impl.combineMachineInstrs())
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses()
+      .preserveSet<CFGAnalyses>()
+      .preserve<GISelCSEAnalysis>()
+      .preserve<GISelValueTrackingAnalysis>();
 }

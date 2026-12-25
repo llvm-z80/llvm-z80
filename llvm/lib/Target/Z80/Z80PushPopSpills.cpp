@@ -25,8 +25,8 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/LiveStacks.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/SlotIndexes.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
@@ -47,22 +47,11 @@ static cl::opt<bool>
 
 namespace {
 
-class Z80PushPopSpills : public MachineFunctionPass {
+class Z80PushPopSpillsImpl {
 public:
-  static char ID;
+  explicit Z80PushPopSpillsImpl(SlotIndexes *SI) : SI(SI) {}
 
-  Z80PushPopSpills() : MachineFunctionPass(ID) {}
-
-  StringRef getPassName() const override { return "Z80 PUSH/POP Spills"; }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.setPreservesCFG();
-    AU.addPreserved<LiveStacksWrapperLegacy>();
-    AU.addPreserved<SlotIndexesWrapperPass>();
-    MachineFunctionPass::getAnalysisUsage(AU);
-  }
+  bool runOnMachineFunction(MachineFunction &MF);
 
 private:
   using SlotSet = DenseSet<int>;
@@ -87,15 +76,6 @@ private:
 };
 
 } // end anonymous namespace
-
-char Z80PushPopSpills::ID = 0;
-
-INITIALIZE_PASS(Z80PushPopSpills, DEBUG_TYPE, "Z80 PUSH/POP Spills", false,
-                false)
-
-MachineFunctionPass *llvm::createZ80PushPopSpillsPass() {
-  return new Z80PushPopSpills();
-}
 
 static bool isSpill(const MachineInstr &MI) {
   unsigned Opc = MI.getOpcode();
@@ -132,7 +112,8 @@ static bool isPlainAccess(const MachineInstr &MI) {
   return (isSpill(MI) || isReload(MI)) && MI.getOperand(2).getImm() == 0;
 }
 
-void Z80PushPopSpills::collectCandidates(MachineFunction &MF, SlotSet &Cands) {
+void Z80PushPopSpillsImpl::collectCandidates(MachineFunction &MF,
+                                             SlotSet &Cands) {
   unsigned NumObjects = MFI->getObjectIndexEnd();
   unsigned NumBlocks = MF.getNumBlockIDs();
   BitVector SeenSpills(NumObjects);
@@ -205,8 +186,8 @@ void Z80PushPopSpills::collectCandidates(MachineFunction &MF, SlotSet &Cands) {
     Cands.insert(FI);
 }
 
-void Z80PushPopSpills::orderSpills(MachineBasicBlock &MBB,
-                                   const SlotSet &Cands) {
+void Z80PushPopSpillsImpl::orderSpills(MachineBasicBlock &MBB,
+                                       const SlotSet &Cands) {
   DenseMap<int, unsigned> LastReload;
   unsigned Pos = 0;
   for (MachineInstr &MI : MBB) {
@@ -270,8 +251,9 @@ void Z80PushPopSpills::orderSpills(MachineBasicBlock &MBB,
 /// starts from the stack of a predecessor. The slots on a stack that differs
 /// between predecessors go into \p Failed. Returns true if every candidate is
 /// in stack order.
-bool Z80PushPopSpills::matchStackOrder(MachineFunction &MF,
-                                       const SlotSet &Cands, SlotSet &Failed) {
+bool Z80PushPopSpillsImpl::matchStackOrder(MachineFunction &MF,
+                                           const SlotSet &Cands,
+                                           SlotSet &Failed) {
   DenseMap<const MachineBasicBlock *, SmallVector<int, 4>> EntrySlots;
   DenseMap<const MachineBasicBlock *, SmallVector<int, 4>> ExitSlots;
   ReversePostOrderTraversal<MachineFunction *> RPOT(&MF);
@@ -301,11 +283,11 @@ bool Z80PushPopSpills::matchStackOrder(MachineFunction &MF,
 /// reloads to match the stack. Slots that are not in stack order go into
 /// \p Failed. \p ExitSlots gets the slots left on the stack. Returns true if
 /// every candidate is in stack order.
-bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
-                                       const SlotSet &Cands,
-                                       ArrayRef<int> EntrySlots,
-                                       SmallVectorImpl<int> &ExitSlots,
-                                       SlotSet &Failed) {
+bool Z80PushPopSpillsImpl::matchStackOrder(MachineBasicBlock &MBB,
+                                           const SlotSet &Cands,
+                                           ArrayRef<int> EntrySlots,
+                                           SmallVectorImpl<int> &ExitSlots,
+                                           SlotSet &Failed) {
   DenseMap<int, unsigned> Remaining = countReloads(MBB, Cands);
   const BitVector &LiveOut = LiveOuts[MBB.getNumber()];
 
@@ -458,9 +440,9 @@ bool Z80PushPopSpills::matchStackOrder(MachineBasicBlock &MBB,
 }
 
 // Move MI before Pt. The slot indexes follow the move.
-void Z80PushPopSpills::moveBefore(MachineBasicBlock &MBB,
-                                  MachineBasicBlock::iterator Pt,
-                                  MachineInstr &MI) {
+void Z80PushPopSpillsImpl::moveBefore(MachineBasicBlock &MBB,
+                                      MachineBasicBlock::iterator Pt,
+                                      MachineInstr &MI) {
   if (SI && !MI.isDebugInstr())
     SI->removeMachineInstrFromMaps(MI);
   MBB.splice(Pt, &MBB, MI.getIterator());
@@ -468,7 +450,8 @@ void Z80PushPopSpills::moveBefore(MachineBasicBlock &MBB,
     SI->insertMachineInstrInMaps(MI);
 }
 
-void Z80PushPopSpills::rewrite(MachineBasicBlock &MBB, const SlotSet &Cands) {
+void Z80PushPopSpillsImpl::rewrite(MachineBasicBlock &MBB,
+                                   const SlotSet &Cands) {
   DenseMap<int, unsigned> Remaining = countReloads(MBB, Cands);
   const BitVector &LiveOut = LiveOuts[MBB.getNumber()];
 
@@ -508,8 +491,8 @@ void Z80PushPopSpills::rewrite(MachineBasicBlock &MBB, const SlotSet &Cands) {
   }
 }
 
-bool Z80PushPopSpills::runOnMachineFunction(MachineFunction &MF) {
-  if (!EnablePushPopSpills || skipFunction(MF.getFunction()))
+bool Z80PushPopSpillsImpl::runOnMachineFunction(MachineFunction &MF) {
+  if (!EnablePushPopSpills)
     return false;
 
   // longjmp restores SP but not the bytes popped since setjmp.
@@ -520,8 +503,6 @@ bool Z80PushPopSpills::runOnMachineFunction(MachineFunction &MF) {
   TII = MF.getSubtarget().getInstrInfo();
   TRI = MF.getSubtarget().getRegisterInfo();
   MFI = &MF.getFrameInfo();
-  auto *SIWrapper = getAnalysisIfAvailable<SlotIndexesWrapperPass>();
-  SI = SIWrapper ? &SIWrapper->getSI() : nullptr;
 
   SlotSet Cands;
   collectCandidates(MF, Cands);
@@ -558,4 +539,16 @@ bool Z80PushPopSpills::runOnMachineFunction(MachineFunction &MF) {
       }
     }
   return true;
+}
+
+PreservedAnalyses
+Z80PushPopSpillsPass::run(MachineFunction &MF,
+                          MachineFunctionAnalysisManager &MFAM) {
+  auto *SI = MFAM.getCachedResult<SlotIndexesAnalysis>(MF);
+  if (!Z80PushPopSpillsImpl(SI).runOnMachineFunction(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses()
+      .preserveSet<CFGAnalyses>()
+      .preserve<LiveStacksAnalysis>()
+      .preserve<SlotIndexesAnalysis>();
 }

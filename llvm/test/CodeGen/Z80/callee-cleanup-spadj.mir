@@ -1,4 +1,4 @@
-# RUN: llc -verify-machineinstrs -mtriple=z80 -run-pass=prolog-epilog %s -o - | FileCheck %s
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=prolog-epilog %s -o - | FileCheck %s
 #
 # A callee-cleanup call pops the stack arguments before returning. A frame
 # access between the call and ADJCALLSTACKUP sees SP without the arguments.

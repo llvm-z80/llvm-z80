@@ -9,14 +9,20 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80LOWERTHREADLOCAL_H
 #define LLVM_LIB_TARGET_Z80_Z80LOWERTHREADLOCAL_H
 
+#include "llvm/IR/PassManager.h"
+
 namespace llvm {
 
-class ModulePass;
-class PassRegistry;
 class TargetMachine;
 
-ModulePass *createZ80LowerThreadLocalPass(const TargetMachine &TM);
-void initializeZ80LowerThreadLocalPass(PassRegistry &);
+class Z80LowerThreadLocalPass
+    : public RequiredPassInfoMixin<Z80LowerThreadLocalPass> {
+  const TargetMachine &TM;
+
+public:
+  explicit Z80LowerThreadLocalPass(const TargetMachine &TM) : TM(TM) {}
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &MAM);
+};
 
 } // namespace llvm
 

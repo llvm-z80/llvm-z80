@@ -1,4 +1,4 @@
-# RUN: llc -mtriple=z80 -run-pass=z80-pre-emit-peephole %s -o - | FileCheck %s
+# RUN: llc -mtriple=z80 -passes=z80-pre-emit-peephole %s -o - | FileCheck %s
 #
 # The pre-emit peepholes run with debug instructions set aside, so a debug
 # value neither splits a run they match nor counts as a read. Each goes back

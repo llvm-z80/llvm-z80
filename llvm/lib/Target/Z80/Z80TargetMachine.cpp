@@ -13,46 +13,15 @@
 #include "Z80TargetMachine.h"
 
 #include "llvm/CodeGen/CodeGenTargetMachineImpl.h"
-#include "llvm/CodeGen/GlobalISel/CSEInfo.h"
-#include "llvm/CodeGen/GlobalISel/IRTranslator.h"
-#include "llvm/CodeGen/GlobalISel/InstructionSelect.h"
-#include "llvm/CodeGen/GlobalISel/Legalizer.h"
-#include "llvm/CodeGen/GlobalISel/Localizer.h"
-#include "llvm/CodeGen/GlobalISel/RegBankSelect.h"
-#include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
-#include "llvm/CodeGen/Passes.h"
-#include "llvm/CodeGen/TargetPassConfig.h"
-#include "llvm/IR/DiagnosticInfo.h"
-#include "llvm/IR/InlineAsm.h"
-#include "llvm/IR/Instructions.h"
-#include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
-#include "llvm/InitializePasses.h"
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/TargetRegistry.h"
-#include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/CommandLine.h"
-#include "llvm/Transforms/InstCombine/InstCombine.h"
-#include "llvm/Transforms/Scalar/IndVarSimplify.h"
-#include "llvm/Transforms/Utils.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
 #include "TargetInfo/Z80TargetInfo.h"
-#include "Z80.h"
-#include "Z80AccumulatorCopies.h"
-#include "Z80BranchCleanup.h"
-#include "Z80CheckUnsupported.h"
-#include "Z80ExpandPseudo.h"
-#include "Z80FixupImplicitDefs.h"
-#include "Z80IndexIV.h"
-#include "Z80LowerThreadLocal.h"
 #include "Z80MachineFunctionInfo.h"
-#include "Z80NarrowMemAccess.h"
-#include "Z80NonReentrant.h"
-#include "Z80PreEmitPeephole.h"
-#include "Z80PushPopSpills.h"
-#include "Z80StaticFrameAlloc.h"
 #include "Z80TargetObjectFile.h"
 #include "Z80TargetTransformInfo.h"
 
@@ -62,23 +31,6 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80Target() {
   // Register both Z80 and SM83 targets.
   RegisterTargetMachine<Z80TargetMachine> X(getTheZ80Target());
   RegisterTargetMachine<Z80TargetMachine> Y(getTheSM83Target());
-
-  PassRegistry &PR = *PassRegistry::getPassRegistry();
-  initializeGlobalISel(PR);
-  initializeZ80AccumulatorCopiesPass(PR);
-  initializeZ80BranchCleanupPass(PR);
-  initializeZ80CheckUnsupportedPass(PR);
-  initializeZ80PreLegalizerCombinerPass(PR);
-  initializeZ80PostLegalizerCombinerPass(PR);
-  initializeZ80FixupImplicitDefsPass(PR);
-  initializeZ80PreEmitPeepholePass(PR);
-  initializeZ80PushPopSpillsPass(PR);
-  initializeZ80LowerSelectPass(PR);
-  initializeZ80LowerThreadLocalPass(PR);
-  initializeZ80NarrowMemAccessPass(PR);
-  initializeZ80ShiftRotateChainPass(PR);
-  initializeZ80NonReentrantPass(PR);
-  initializeZ80StaticFrameAllocPass(PR);
 }
 
 static cl::opt<cl::boolOrDefault> EnableStaticFramesOpt(
@@ -153,197 +105,10 @@ Z80TargetMachine::getTargetTransformInfo(const Function &F) const {
   return TargetTransformInfo(std::make_unique<Z80TTIImpl>(this, F));
 }
 
-void Z80TargetMachine::registerPassBuilderCallbacks(PassBuilder &PB) {
-  PB.registerPipelineParsingCallback(
-      [](StringRef Name, LoopPassManager &PM,
-         ArrayRef<PassBuilder::PipelineElement>) {
-        if (Name == "z80-indexiv") {
-          // Rewrite pointer artithmetic in loops to use 8-bit IV offsets.
-          PM.addPass(Z80IndexIV());
-          return true;
-        }
-        return false;
-      });
-
-  PB.registerLateLoopOptimizationsEPCallback(
-      [](LoopPassManager &PM, OptimizationLevel Level) {
-        if (Level != OptimizationLevel::O0) {
-          PM.addPass(Z80IndexIV());
-        }
-      });
-}
-
 MachineFunctionInfo *Z80TargetMachine::createMachineFunctionInfo(
     BumpPtrAllocator &Allocator, const Function &F,
     const TargetSubtargetInfo *STI) const {
 
   return Z80FunctionInfo::create<Z80FunctionInfo>(
       Allocator, F, static_cast<const Z80Subtarget *>(STI));
-}
-
-//===----------------------------------------------------------------------===//
-// Pass Pipeline Configuration
-//===----------------------------------------------------------------------===//
-
-namespace {
-/// Z80 Code Generator Pass Configuration Options.
-class Z80PassConfig : public TargetPassConfig {
-public:
-  Z80PassConfig(Z80TargetMachine &TM, PassManagerBase &PM)
-      : TargetPassConfig(TM, PM) {}
-
-  Z80TargetMachine &getZ80TargetMachine() const {
-    return getTM<Z80TargetMachine>();
-  }
-
-  void addIRPasses() override;
-  bool addIRTranslator() override;
-  void addPreLegalizeMachineIR() override;
-  bool addLegalizeMachineIR() override;
-  void addPreRegBankSelect() override;
-  bool addRegBankSelect() override;
-  void addPreGlobalInstructionSelect() override;
-  bool addGlobalInstructionSelect() override;
-
-  // Register pressure is too high to work without optimized register
-  // allocation.
-  void addPreRegAlloc() override;
-  void addFastRegAlloc() override { addOptimizedRegAlloc(); }
-  void addOptimizedRegAlloc() override;
-  void addRegAssignAndRewriteOptimized() override;
-
-  void addPreSched2() override;
-  void addPreEmitPass() override;
-
-  std::unique_ptr<CSEConfigBase> getCSEConfig() const override;
-};
-} // namespace
-
-TargetPassConfig *Z80TargetMachine::createPassConfig(PassManagerBase &PM) {
-  return new Z80PassConfig(*this, PM);
-}
-
-std::unique_ptr<CSEConfigBase> Z80PassConfig::getCSEConfig() const {
-  return getStandardCSEConfigForOpt(TM->getOptLevel());
-}
-
-void Z80PassConfig::addIRPasses() {
-  addPass(createZ80LowerThreadLocalPass(getZ80TargetMachine()));
-  addPass(createZ80CheckUnsupportedPass());
-  addPass(createAtomicExpandLegacyPass());
-
-  // Whole-module analysis behind the static frame allocation; runs after
-  // LTO merging so the call graph covers the whole program.
-  if (getZ80TargetMachine().useStaticFrames())
-    addPass(createZ80NonReentrantPass(getZ80TargetMachine()));
-
-  TargetPassConfig::addIRPasses();
-  if (getOptLevel() != CodeGenOptLevel::None) {
-    // Clean up after LSR in particular.
-    addPass(createInstructionCombiningPass());
-    // After the combiner, which turns small memcpys into wide integers.
-    addPass(createZ80NarrowMemAccessPass());
-  }
-}
-
-bool Z80PassConfig::addIRTranslator() {
-  addPass(new IRTranslatorLegacy(getOptLevel()));
-  return false;
-}
-
-void Z80PassConfig::addPreLegalizeMachineIR() {
-  if (getOptLevel() != CodeGenOptLevel::None) {
-    addPass(createZ80PreLegalizerCombiner());
-    addPass(createZ80ShiftRotateChainPass());
-  }
-}
-
-bool Z80PassConfig::addLegalizeMachineIR() {
-  addPass(new LegalizerLegacy());
-  return false;
-}
-
-void Z80PassConfig::addPreRegBankSelect() {
-  if (getOptLevel() != CodeGenOptLevel::None)
-    addPass(createZ80PostLegalizerCombiner());
-  addPass(createZ80LowerSelectPass());
-}
-
-bool Z80PassConfig::addRegBankSelect() {
-  addPass(new RegBankSelectLegacy());
-  return false;
-}
-
-void Z80PassConfig::addPreGlobalInstructionSelect() {
-  // This pass helps reduce the live ranges of constants to within a basic
-  // block, which can greatly improve machine scheduling, as they can now be
-  // moved around to keep register pressure low.
-  addPass(new LocalizerLegacy());
-}
-
-bool Z80PassConfig::addGlobalInstructionSelect() {
-  addPass(new InstructionSelectLegacy());
-  return false;
-}
-
-void Z80PassConfig::addPreRegAlloc() {
-  // The machine SSA passes fold away the copies that give accumulator
-  // operands registers of their own; put them back before allocation.
-  addPass(createZ80AccumulatorCopiesPass());
-}
-
-void Z80PassConfig::addOptimizedRegAlloc() {
-  if (getOptLevel() != CodeGenOptLevel::None) {
-    // Run the coalescer twice to coalesce RMW patterns revealed by the first
-    // coalesce.
-    insertPass(&llvm::TwoAddressInstructionPassID, &llvm::RegisterCoalescerID);
-  }
-  TargetPassConfig::addOptimizedRegAlloc();
-}
-
-void Z80PassConfig::addRegAssignAndRewriteOptimized() {
-  TargetPassConfig::addRegAssignAndRewriteOptimized();
-
-  // Mitigation for https://github.com/llvm/llvm-project/issues/156428
-  // Remove spurious super-register implicit-defs added by LiveVariables.
-  // Must run before MachineCopyPropagation to prevent incorrect dead-copy
-  // elimination.  See Z80FixupImplicitDefs.cpp for full explanation.
-  addPass(createZ80FixupImplicitDefsPass());
-
-  // Replace spill slots with PUSH and POP before stack slot coloring merges
-  // them.
-  if (getOptLevel() != CodeGenOptLevel::None)
-    addPass(createZ80PushPopSpillsPass());
-}
-
-void Z80PassConfig::addPreSched2() {
-  // Copy lowering leaves the halves of a pair copy declared on the wrong one
-  // of the two byte moves. See Z80FixupImplicitDefs.cpp.
-  addPass(createZ80FixupImplicitDefsPass());
-
-  // Every function's frame is final past PEI, so the static frames can be
-  // laid out module-wide and the placeholder operands resolved. Must run
-  // before the late peepholes so they see the final operands.
-  if (getZ80TargetMachine().useStaticFrames())
-    addPass(createZ80StaticFrameAllocPass());
-
-  if (getOptLevel() != CodeGenOptLevel::None) {
-    addPass(createZ80PreEmitPeepholePass());
-
-    // The peepholes above rewrite slot accesses into register copies and leave
-    // copies behind where they fold one instruction into another, so copy
-    // propagation runs after them. It is told to recognise LD r,r' through
-    // isCopyInstrImpl, since COPY is already lowered by this point.
-    addPass(createMachineCopyPropagationPass(/*UseCopyInstr=*/true));
-  }
-}
-
-void Z80PassConfig::addPreEmitPass() {
-  addPass(&BranchRelaxationPassID);
-  // Expand pseudos that split MBBs (variable shift loops) after branch
-  // relaxation. The generated JR/DJNZ branches are always short-range.
-  addPass(createZ80ExpandPseudoPass());
-  // Fold branches into JP cc, RET cc and conditional tail calls.
-  if (getOptLevel() != CodeGenOptLevel::None)
-    addPass(createZ80BranchCleanupPass());
 }

@@ -15,15 +15,20 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80NONREENTRANT_H
 #define LLVM_LIB_TARGET_Z80_Z80NONREENTRANT_H
 
+#include "llvm/IR/PassManager.h"
+
 namespace llvm {
 
 class CallGraph;
-class ModulePass;
-class PassRegistry;
 class Z80TargetMachine;
 
-ModulePass *createZ80NonReentrantPass(const Z80TargetMachine &TM);
-void initializeZ80NonReentrantPass(PassRegistry &);
+class Z80NonReentrantPass : public RequiredPassInfoMixin<Z80NonReentrantPass> {
+  const Z80TargetMachine &TM;
+
+public:
+  explicit Z80NonReentrantPass(const Z80TargetMachine &TM) : TM(TM) {}
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &MAM);
+};
 
 // Remove the call edges of inline asm statements.
 // Static frame passes assume that inline asm never calls into the module.

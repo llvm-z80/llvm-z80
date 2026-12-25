@@ -18,7 +18,6 @@
 #include "Z80PreEmitPeephole.h"
 
 #include "MCTargetDesc/Z80MCTargetDesc.h"
-#include "Z80.h"
 #include "Z80Subtarget.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -29,6 +28,7 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstr.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
@@ -342,17 +342,6 @@ static void invalidateReg(DenseMap<int, MCPhysReg, IXOffsetInfo> &AvailValues,
 }
 
 namespace {
-
-class Z80PreEmitPeephole : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80PreEmitPeephole() : MachineFunctionPass(ID) {
-    llvm::initializeZ80PreEmitPeepholePass(*PassRegistry::getPassRegistry());
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-};
 
 // --- SM83: reuse the address LDHL SP,e left in HL ---
 //
@@ -1265,7 +1254,7 @@ static bool reuseLDHLAddress(MachineBasicBlock &MBB, const TargetInstrInfo *TII,
   return Changed;
 }
 
-bool Z80PreEmitPeephole::runOnMachineFunction(MachineFunction &MF) {
+static bool runPeepholes(MachineFunction &MF) {
   const auto &STI = MF.getSubtarget<Z80Subtarget>();
   const auto *TII = STI.getInstrInfo();
   const auto *TRI = STI.getRegisterInfo();
@@ -2223,11 +2212,10 @@ bool Z80PreEmitPeephole::runOnMachineFunction(MachineFunction &MF) {
 
 } // namespace
 
-char Z80PreEmitPeephole::ID = 0;
-
-INITIALIZE_PASS(Z80PreEmitPeephole, DEBUG_TYPE,
-                "Z80 pre-emit peephole optimization", false, false)
-
-MachineFunctionPass *llvm::createZ80PreEmitPeepholePass() {
-  return new Z80PreEmitPeephole;
+PreservedAnalyses
+Z80PreEmitPeepholePass::run(MachineFunction &MF,
+                            MachineFunctionAnalysisManager &MFAM) {
+  if (!runPeepholes(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses();
 }

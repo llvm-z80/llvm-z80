@@ -14,11 +14,17 @@
 #ifndef LLVM_LIB_TARGET_Z80_Z80EXPANDPSEUDO_H
 #define LLVM_LIB_TARGET_Z80_Z80EXPANDPSEUDO_H
 
-#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineFunctionAnalysisManager.h"
+#include "llvm/IR/Analysis.h"
+#include "llvm/IR/PassManager.h"
 
 namespace llvm {
 
-MachineFunctionPass *createZ80ExpandPseudoPass();
+class Z80ExpandPseudoPass : public RequiredPassInfoMixin<Z80ExpandPseudoPass> {
+public:
+  PreservedAnalyses run(MachineFunction &MF,
+                        MachineFunctionAnalysisManager &MFAM);
+};
 
 } // namespace llvm
 

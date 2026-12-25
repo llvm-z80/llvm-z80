@@ -1,5 +1,5 @@
-# RUN: llc -mtriple=z80 -run-pass=instruction-select -verify-machineinstrs %s -o - | FileCheck %s
-# RUN: llc -mtriple=sm83 -run-pass=instruction-select -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=z80 -passes="require<profile-summary>,function(machine-function(instruction-select))" -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=sm83 -passes="require<profile-summary>,function(machine-function(instruction-select))" -verify-machineinstrs %s -o - | FileCheck %s
 
 # A COPY into a class narrower than the default describes one use of the
 # value. The value keeps the default class and the COPY stays, so the other

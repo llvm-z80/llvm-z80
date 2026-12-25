@@ -43,7 +43,13 @@ public:
 
   void registerPassBuilderCallbacks(PassBuilder &) override;
 
-  TargetPassConfig *createPassConfig(PassManagerBase &PM) override;
+  Error buildCodeGenPipeline(ModulePassManager &MPM, ModuleAnalysisManager &MAM,
+                             raw_pwrite_stream &Out, raw_pwrite_stream *DwoOut,
+                             CodeGenFileType FileType,
+                             const CGPassBuilderOption &Opt, MCContext &Ctx,
+                             PassInstrumentationCallbacks *PIC) override;
+
+  bool shouldDefaultToNewPM() const override { return true; }
 
   // Whether the static frame machinery is active in this compilation. Both
   // the pass pipeline and frame lowering consult this one gate, so a

@@ -30,9 +30,7 @@
 #include "llvm/Analysis/CallGraph.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Module.h"
-#include "llvm/InitializePasses.h"
 #include "llvm/LTO/LTO.h"
-#include "llvm/Pass.h"
 #include "llvm/Support/Debug.h"
 
 #define DEBUG_TYPE "z80-nonreentrant"
@@ -188,42 +186,9 @@ bool Z80NonReentrantImpl::run(Module &M) {
   return Changed;
 }
 
-namespace {
-
-class Z80NonReentrant : public ModulePass {
-  const Z80TargetMachine *TM = nullptr;
-
-public:
-  static char ID;
-  Z80NonReentrant() : ModulePass(ID) {}
-  Z80NonReentrant(const Z80TargetMachine &TM) : ModulePass(ID), TM(&TM) {}
-
-  StringRef getPassName() const override {
-    return "Z80 non-reentrant function analysis";
-  }
-
-  bool runOnModule(Module &M) override {
-    if (!TM)
-      return false;
-    CallGraph &CG = getAnalysis<CallGraphWrapperPass>().getCallGraph();
-    return Z80NonReentrantImpl(*TM, CG).run(M);
-  }
-
-  void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.addRequired<CallGraphWrapperPass>();
-  }
-};
-
-} // namespace
-
-char Z80NonReentrant::ID = 0;
-
-INITIALIZE_PASS_BEGIN(Z80NonReentrant, DEBUG_TYPE,
-                      "Z80 non-reentrant function analysis", false, false)
-INITIALIZE_PASS_DEPENDENCY(CallGraphWrapperPass)
-INITIALIZE_PASS_END(Z80NonReentrant, DEBUG_TYPE,
-                    "Z80 non-reentrant function analysis", false, false)
-
-ModulePass *llvm::createZ80NonReentrantPass(const Z80TargetMachine &TM) {
-  return new Z80NonReentrant(TM);
+PreservedAnalyses Z80NonReentrantPass::run(Module &M,
+                                           ModuleAnalysisManager &MAM) {
+  CallGraph CG(M);
+  return Z80NonReentrantImpl(TM, CG).run(M) ? PreservedAnalyses::none()
+                                            : PreservedAnalyses::all();
 }

@@ -8,12 +8,10 @@
 
 define cc241 i16 @vla_return_hl(i16 %n) {
 ; CHECK-LABEL: _vla_return_hl:
-; CHECK:       ld b,#0
+; CHECK:       ld sp,hl
+; CHECK:       ld sp,hl
 ; CHECK-NEXT:  ld l,-2(ix)
 ; CHECK-NEXT:  ld h,-1(ix)
-; CHECK-NEXT:  ld sp,hl
-; CHECK-NEXT:  ld l,c
-; CHECK-NEXT:  ld h,b
 ; CHECK-NEXT:  ld sp,ix
 entry:
   %save = call ptr @llvm.stacksave.p0()

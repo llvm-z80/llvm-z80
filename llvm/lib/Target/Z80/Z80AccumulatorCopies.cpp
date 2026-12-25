@@ -25,11 +25,10 @@
 
 #include "Z80AccumulatorCopies.h"
 #include "MCTargetDesc/Z80MCTargetDesc.h"
-#include "Z80.h"
 #include "Z80RegisterInfo.h"
 #include "llvm/ADT/Statistic.h"
-#include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
@@ -39,30 +38,6 @@ using namespace llvm;
 #define DEBUG_TYPE "z80-acc-copies"
 
 STATISTIC(NumCopies, "Number of copies inserted around accumulator operands");
-
-namespace {
-
-class Z80AccumulatorCopies : public MachineFunctionPass {
-public:
-  static char ID;
-
-  Z80AccumulatorCopies() : MachineFunctionPass(ID) {
-    initializeZ80AccumulatorCopiesPass(*PassRegistry::getPassRegistry());
-  }
-
-  StringRef getPassName() const override {
-    return "Z80 Accumulator Copy Insertion";
-  }
-
-  bool runOnMachineFunction(MachineFunction &MF) override;
-};
-
-} // end anonymous namespace
-
-char Z80AccumulatorCopies::ID = 0;
-
-INITIALIZE_PASS(Z80AccumulatorCopies, DEBUG_TYPE,
-                "Z80 Accumulator Copy Insertion", false, false)
 
 /// Whether \p MO already has a register of its own: a use read from a copy
 /// just before it, or a def read only by a copy just after it.
@@ -83,10 +58,7 @@ static bool isIsolated(const MachineOperand &MO,
   return Prev->isCopy() && Prev->getOperand(0).getReg() == Reg;
 }
 
-bool Z80AccumulatorCopies::runOnMachineFunction(MachineFunction &MF) {
-  if (skipFunction(MF.getFunction()))
-    return false;
-
+static bool insertAccumulatorCopies(MachineFunction &MF) {
   MachineRegisterInfo &MRI = MF.getRegInfo();
   const TargetInstrInfo &TII = *MF.getSubtarget().getInstrInfo();
   bool Changed = false;
@@ -130,6 +102,10 @@ bool Z80AccumulatorCopies::runOnMachineFunction(MachineFunction &MF) {
   return Changed;
 }
 
-MachineFunctionPass *llvm::createZ80AccumulatorCopiesPass() {
-  return new Z80AccumulatorCopies();
+PreservedAnalyses
+Z80AccumulatorCopiesPass::run(MachineFunction &MF,
+                              MachineFunctionAnalysisManager &MFAM) {
+  if (!insertAccumulatorCopies(MF))
+    return PreservedAnalyses::all();
+  return getMachineFunctionPassPreservedAnalyses();
 }
