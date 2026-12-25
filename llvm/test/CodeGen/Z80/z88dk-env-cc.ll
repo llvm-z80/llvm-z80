@@ -5,9 +5,9 @@ declare i16 @vext(i16, ...)
 declare cc 240 i16 @ext1(i16, i16)
 
 ; CHECK-LABEL: _call_ext:
-; CHECK:      ld hl,1
+; CHECK:      ld hl,2
 ; CHECK-NEXT: push hl
-; CHECK-NEXT: ld hl,2
+; CHECK-NEXT: ld hl,1
 ; CHECK-NEXT: push hl
 ; CHECK-NEXT: call _ext
 ; CHECK-NEXT: pop af
@@ -33,7 +33,7 @@ define i16 @call_vext() {
 ; CHECK:      ld hl,4
 ; CHECK-NEXT: add hl,sp
 define i16 @second(i16 %a, i16 %b) {
-  ret i16 %a
+  ret i16 %b
 }
 
 ; CHECK-LABEL: _main:

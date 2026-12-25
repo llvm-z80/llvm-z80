@@ -1207,7 +1207,7 @@ void TypePrinter::printFunctionAfter(const FunctionType::ExtInfo &Info,
       OS << " __attribute__((z88dk_fastcall))";
       break;
     case CC_Z80SDCCCall1Callee:
-      OS << " __attribute__((z88dk_callee))";
+      OS << " __attribute__((sdcccall(1))) __attribute__((z88dk_callee))";
       break;
     case CC_Z80SDCCCall0Callee:
       OS << " __attribute__((sdcccall(0))) __attribute__((z88dk_callee))";

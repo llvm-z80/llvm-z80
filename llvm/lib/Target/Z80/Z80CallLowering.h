@@ -115,21 +115,17 @@ struct Z80CCAxes {
 class Z80CC {
   CallingConv::ID ID;
   explicit Z80CC(CallingConv::ID ID) : ID(ID) {}
-  friend Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT, bool IsVarArg,
-                        bool IsMain);
+  friend Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT);
 
 public:
   CallingConv::ID id() const { return ID; }
 };
 
-/// Resolve CallingConv::C in the z88dk environment.
-/// Variadic functions and main use __sdcccall(0). Other functions use __smallc.
-inline Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT, bool IsVarArg,
-                      bool IsMain) {
+/// Resolve CallingConv::C as __sdcccall(0) in the z88dk environment.
+inline Z80CC getZ80CC(CallingConv::ID CC, const Triple &TT) {
   if (CC != CallingConv::C || TT.getEnvironment() != Triple::Z88DK)
     return Z80CC(CC);
-  return Z80CC(IsVarArg || IsMain ? CallingConv::Z80_SDCCCall0
-                                  : CallingConv::Z80_SmallC);
+  return Z80CC(CallingConv::Z80_SDCCCall0);
 }
 
 /// Decode \p CC into its base and modifiers.  This is the only place that

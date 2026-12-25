@@ -474,11 +474,6 @@ Z80CallLowering::Z80CallLowering(const TargetLowering *TL)
 // Z80CallLoweringCommon — shared implementation
 //===----------------------------------------------------------------------===//
 
-/// Whether \p F is the external function main.
-static bool isMain(const Function *F) {
-  return F && F->getName() == "main" && F->hasExternalLinkage();
-}
-
 bool Z80CallLoweringCommon::lowerReturn(MachineIRBuilder &MIRBuilder,
                                         const Value *Val,
                                         ArrayRef<Register> VRegs,
@@ -528,9 +523,8 @@ bool Z80CallLoweringCommon::lowerReturn(MachineIRBuilder &MIRBuilder,
   }
 
   // Select register config based on calling convention.
-  const Function &F = MF.getFunction();
-  Z80CC CC = getZ80CC(F.getCallingConv(), MF.getTarget().getTargetTriple(),
-                      F.isVarArg(), isMain(&F));
+  Z80CC CC = getZ80CC(MF.getFunction().getCallingConv(),
+                      MF.getTarget().getTargetTriple());
   const CallingConvRegs &Regs = getRegsForCC(CC);
 
   // Return value conventions: i8->Ret_I8, i16->Ret_I16,
@@ -783,8 +777,7 @@ bool Z80CallLoweringCommon::lowerFormalArguments(
   MachineFrameInfo &MFI = MF.getFrameInfo();
 
   bool IsVarArg = F.isVarArg();
-  Z80CC CC = getZ80CC(F.getCallingConv(), MF.getTarget().getTargetTriple(),
-                      F.isVarArg(), isMain(&F));
+  Z80CC CC = getZ80CC(F.getCallingConv(), MF.getTarget().getTargetTriple());
 
   if (isUnsupportedCCForSubtarget(MF, CC))
     return false;
@@ -1129,9 +1122,7 @@ static bool isCallCalleeCleanup(const MachineFunction &MF,
     }
   }
   Type *FirstArgTy = Info.OrigArgs.empty() ? nullptr : Info.OrigArgs[0].Ty;
-  const Function *Callee = Info.CB ? Info.CB->getCalledFunction() : nullptr;
-  Z80CC CC = getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple(),
-                      Info.IsVarArg, isMain(Callee));
+  Z80CC CC = getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple());
   return isCalleeCleanup(Info.IsVarArg, EffectiveRetTy, FirstArgTy,
                          STI.isSM83(), CC, DL);
 }
@@ -1199,10 +1190,8 @@ bool Z80CallLoweringCommon::isEligibleForTailCallOptimization(
   // Check that each stack argument is the incoming argument from the same slot.
   // TODO: Store new stack arguments into the incoming slots.
   if (StackArgBytes > 0) {
-    const Function *Callee = Info.CB ? Info.CB->getCalledFunction() : nullptr;
     Z80CCAxes Axes =
-        decodeZ80CC(getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple(),
-                             Info.IsVarArg, isMain(Callee)));
+        decodeZ80CC(getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple()));
     SmallVector<unsigned, 4> Order(StackArgIndices);
     // Walk __smallc arguments last to first.
     if (Axes.isLeftToRight())
@@ -1236,11 +1225,10 @@ bool Z80CallLoweringCommon::isEligibleForTailCallOptimization(
     if (Info.OrigRet.Ty != Caller.getReturnType())
       return false;
     const Triple &TT = MF.getTarget().getTargetTriple();
-    const Function *Callee = Info.CB ? Info.CB->getCalledFunction() : nullptr;
-    const CallingConvRegs &CallerRegs = getRegsForCC(getZ80CC(
-        Caller.getCallingConv(), TT, Caller.isVarArg(), isMain(&Caller)));
-    const CallingConvRegs &CalleeRegs = getRegsForCC(
-        getZ80CC(Info.CallConv, TT, Info.IsVarArg, isMain(Callee)));
+    const CallingConvRegs &CallerRegs =
+        getRegsForCC(getZ80CC(Caller.getCallingConv(), TT));
+    const CallingConvRegs &CalleeRegs =
+        getRegsForCC(getZ80CC(Info.CallConv, TT));
     if (CallerRegs.Ret_I8 != CalleeRegs.Ret_I8 ||
         CallerRegs.Ret_I16 != CalleeRegs.Ret_I16 ||
         CallerRegs.Ret_I32_Hi != CalleeRegs.Ret_I32_Hi ||
@@ -1255,9 +1243,7 @@ bool Z80CallLoweringCommon::lowerCall(MachineIRBuilder &MIRBuilder,
                                       CallLoweringInfo &Info) const {
   MachineFunction &MF = MIRBuilder.getMF();
   MachineRegisterInfo &MRI = MF.getRegInfo();
-  const Function *Callee = Info.CB ? Info.CB->getCalledFunction() : nullptr;
-  Z80CC CC = getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple(),
-                      Info.IsVarArg, isMain(Callee));
+  Z80CC CC = getZ80CC(Info.CallConv, MF.getTarget().getTargetTriple());
 
   if (isUnsupportedCCForSubtarget(MF, CC))
     return false;

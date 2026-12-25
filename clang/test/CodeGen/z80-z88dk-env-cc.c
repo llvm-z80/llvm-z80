@@ -4,18 +4,18 @@
 // CHECK: define dso_local i16 @plain(
 int plain(int a, int b) { return a + b; }
 
-// Z88DK: define dso_local i16 @small(
-// SDCC: define dso_local cc242 i16 @small(
+// CHECK: define dso_local cc242 i16 @small(
 __attribute__((smallc)) int small(int a, int b) { return a + b; }
 
-// CHECK: define dso_local z80_sdcccall0 i16 @zero(
+// Z88DK: define dso_local i16 @zero(
+// SDCC: define dso_local z80_sdcccall0 i16 @zero(
 __attribute__((sdcccall(0))) int zero(int a, int b) { return a + b; }
 
 // Z88DK: define dso_local cc240 i16 @one(
 // SDCC: define dso_local i16 @one(
 __attribute__((sdcccall(1))) int one(int a, int b) { return a + b; }
 
-// Z88DK: define dso_local cc246 i16 @callee(
+// Z88DK: define dso_local cc245 i16 @callee(
 // SDCC: define dso_local cc244 i16 @callee(
 __attribute__((z88dk_callee)) int callee(int a, int b) { return a + b; }
 
@@ -37,5 +37,5 @@ int zero_callee(int a, int b) { return a + b; }
 int calls(void) { return one(1, 2); }
 
 #ifdef Z88DK
-int (*to_small)(int, int) = small;
+int (*to_zero)(int, int) = zero;
 #endif

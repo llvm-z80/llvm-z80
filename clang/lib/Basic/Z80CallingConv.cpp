@@ -21,7 +21,7 @@ using namespace clang;
 
 /// Return the base of CallingConv::C in the environment of \p TT.
 static Z80CCBase defaultZ80CCBase(const llvm::Triple &TT) {
-  return TT.getEnvironment() == llvm::Triple::Z88DK ? Z80CCBase::SmallC
+  return TT.getEnvironment() == llvm::Triple::Z88DK ? Z80CCBase::SDCCCall0
                                                     : Z80CCBase::SDCCCall1;
 }
 

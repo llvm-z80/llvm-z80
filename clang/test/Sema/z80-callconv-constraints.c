@@ -39,7 +39,7 @@ struct Pair fc_ret_aggregate(unsigned short x) ZF;
 // two __smallc spellings are refused for a different reason: a left-to-right
 // push leaves a variadic callee no way to find where the fixed arguments end.
 
-// expected-error@+1 {{variadic function cannot use z88dk_callee calling convention}}
+// expected-error@+1 {{variadic function cannot use sdcccall(1) z88dk_callee calling convention}}
 void zc_varargs(unsigned short a, ...) ZC;
 // expected-error@+1 {{variadic function cannot use sdcccall(0) z88dk_callee calling convention}}
 void c0c_varargs(unsigned short a, ...) C0 ZC;
@@ -47,7 +47,7 @@ void c0c_varargs(unsigned short a, ...) C0 ZC;
 void sc_varargs(unsigned short a, ...) SC;
 // Both attributes refuse varargs, and each is diagnosed as it is applied.
 // expected-error@+2 {{variadic function cannot use smallc calling convention}}
-// expected-error@+1 {{variadic function cannot use z88dk_callee calling convention}}
+// expected-error@+1 {{variadic function cannot use sdcccall(1) z88dk_callee calling convention}}
 void scc_varargs(unsigned short a, ...) SC ZC;
 
 // Plain __sdcccall(0) is caller-cleanup, so varargs are fine there.

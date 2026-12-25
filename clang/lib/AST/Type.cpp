@@ -3899,7 +3899,7 @@ StringRef FunctionType::getNameForCallConv(CallingConv CC) {
   case CC_Z80Z88dkFastCall:
     return "z88dk_fastcall";
   case CC_Z80SDCCCall1Callee:
-    return "z88dk_callee";
+    return "sdcccall(1) z88dk_callee";
   case CC_Z80SDCCCall0Callee:
     return "sdcccall(0) z88dk_callee";
   case CC_Z80SmallCCallee:
