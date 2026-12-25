@@ -18,11 +18,10 @@
 define cc241 i16 @vla_loop_sdcccall0(i16 %n) {
 ; CHECK-LABEL: _vla_loop_sdcccall0:
 ; CHECK:       add hl,bc
-; CHECK-NOT:   ld {{h|l}},
-; CHECK:       ld -2(ix),l
-; CHECK-NEXT:  ld -1(ix),h
-; CHECK-NEXT:  ld l,-4(ix)
-; CHECK-NEXT:  ld h,-3(ix)
+; CHECK-NEXT:  ld c,l
+; CHECK-NEXT:  ld b,h
+; CHECK-NEXT:  ld l,-2(ix)
+; CHECK-NEXT:  ld h,-1(ix)
 ; CHECK-NEXT:  ld sp,hl
 entry:
   %cmp.not7 = icmp eq i16 %n, 0

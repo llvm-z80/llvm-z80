@@ -261,7 +261,7 @@ private:
                                uint64_t &ErrorInfo,
                                bool MatchingInlineAsm) override;
 
-  unsigned validateTargetOperandClass(MCParsedAsmOperand &Op,
+  unsigned validateTargetOperandClass(const MCParsedAsmOperand &Op,
                                       unsigned Kind) override;
 
   // Helper methods
@@ -932,9 +932,10 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80AsmParser() {
 
 // Defined after Z80GenAsmMatcher.inc to use generated
 // matchTokenString/isSubclass.
-unsigned Z80AsmParser::validateTargetOperandClass(MCParsedAsmOperand &AsmOp,
-                                                  unsigned ExpectedKind) {
-  Z80Operand &Op = static_cast<Z80Operand &>(AsmOp);
+unsigned
+Z80AsmParser::validateTargetOperandClass(const MCParsedAsmOperand &AsmOp,
+                                         unsigned ExpectedKind) {
+  const auto &Op = static_cast<const Z80Operand &>(AsmOp);
 
   // Allow small non-negative immediate constants to match token operands for
   // bit/set/res/rst instructions. E.g., "bit 7, h" where 7 is parsed as

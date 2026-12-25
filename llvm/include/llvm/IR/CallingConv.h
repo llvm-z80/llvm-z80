@@ -297,6 +297,9 @@ namespace CallingConv {
     /// stateless compartment.
     CHERIoT_LibraryCall = 127,
 
+    /// Used for PISA kernel functions.
+    PISA_KERNEL = 128,
+
     /// Z80 SDCC __sdcccall(1).
     Z80_SDCCCall1 = 240,
     /// Z80 SDCC __sdcccall(0).
@@ -340,6 +343,7 @@ constexpr bool isCallableCC(CallingConv::ID CC) {
   case CallingConv::AMDGPU_PS:
   case CallingConv::AMDGPU_VS:
   case CallingConv::SPIR_KERNEL:
+  case CallingConv::PISA_KERNEL:
   case CallingConv::PTX_Kernel:
     return false;
   default:

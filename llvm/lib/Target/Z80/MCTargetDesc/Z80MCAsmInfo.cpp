@@ -31,7 +31,7 @@ cl::opt<Z80AsmFormatTy> Z80AsmFormat(
         clEnumValN(Z80AsmFormat_Z88DK, "z88dk", "z88dk (z80asm) compatible")));
 
 Z80MCAsmInfo::Z80MCAsmInfo(const Triple &TT, const MCTargetOptions &Options)
-    : MCAsmInfoELF(Options) {
+    : MCAsmInfoELF(TT, Options) {
   // While the platform uses 2-byte pointers, the ELF files use 4-byte ones;
   // this field is used, among others, by the DWARF debug structures.
   CodePointerSize = 4;
@@ -91,6 +91,14 @@ Z80MCAsmInfoSDCC::Z80MCAsmInfoSDCC(const Triple &TT,
   // Labels
   GlobalDirective = "\t.globl\t";
   InternalSymbolPrefix = ".L";
+
+  // Z80TargetAsmStreamer reports the sections that have no sdasz80 area.
+  PrintSwitchToSectionFn = [](const MCAsmInfo &, const MCSection &Sec,
+                              uint32_t, const Triple &, raw_ostream &OS) {
+    StringRef Name = getAreaName(Sec.getName());
+    if (!Name.empty())
+      OS << "\t.area\t" << Name << "\n";
+  };
 }
 
 StringRef Z80MCAsmInfoSDCC::getAreaName(StringRef Name) {
@@ -105,16 +113,6 @@ StringRef Z80MCAsmInfoSDCC::getAreaName(StringRef Name) {
   if (Name == ".rodata" || Name.starts_with(".rodata."))
     return "_CODE";
   return "";
-}
-
-void Z80MCAsmInfoSDCC::printSwitchToSection(const MCSection &Section,
-                                            uint32_t Subsection,
-                                            const Triple &T,
-                                            raw_ostream &OS) const {
-  // Z80TargetAsmStreamer reports the sections that have no sdasz80 area.
-  StringRef Name = getAreaName(Section.getName());
-  if (!Name.empty())
-    OS << "\t.area\t" << Name << "\n";
 }
 
 //===----------------------------------------------------------------------===//
@@ -148,6 +146,14 @@ Z80MCAsmInfoZ88DK::Z80MCAsmInfoZ88DK(const Triple &TT,
   // weak-reference directive also keeps local aliases local.
   WeakDirective = "\tGLOBAL\t";
   WeakRefDirective = "\tGLOBAL\t";
+
+  // Z80TargetAsmStreamer reports the sections that have no z88dk name.
+  PrintSwitchToSectionFn = [](const MCAsmInfo &, const MCSection &Sec,
+                              uint32_t, const Triple &, raw_ostream &OS) {
+    StringRef Name = getSectionName(Sec.getName());
+    if (!Name.empty())
+      OS << "\tSECTION\t" << Name << '\n';
+  };
 }
 
 StringRef Z80MCAsmInfoZ88DK::getSectionName(StringRef Name) {
@@ -169,16 +175,6 @@ StringRef Z80MCAsmInfoZ88DK::getSectionName(StringRef Name) {
       !all_of(Name, [](char C) { return isAlnum(C) || C == '_'; }))
     return "";
   return Name;
-}
-
-void Z80MCAsmInfoZ88DK::printSwitchToSection(const MCSection &Section,
-                                             uint32_t Subsection,
-                                             const Triple &T,
-                                             raw_ostream &OS) const {
-  // Z80TargetAsmStreamer reports the sections that have no z88dk name.
-  StringRef Name = getSectionName(Section.getName());
-  if (!Name.empty())
-    OS << "\tSECTION\t" << Name << '\n';
 }
 
 } //  namespace llvm

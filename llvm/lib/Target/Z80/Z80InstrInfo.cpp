@@ -25,7 +25,6 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstr.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
-#include "llvm/CodeGen/MachineModuleInfo.h"
 #include "llvm/CodeGen/MachineOutliner.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSchedule.h"
@@ -2172,7 +2171,6 @@ bool Z80InstrInfo::shouldOutlineFromFunctionByDefault(
 
 std::optional<std::unique_ptr<outliner::OutlinedFunction>>
 Z80InstrInfo::getOutliningCandidateInfo(
-    const MachineModuleInfo &MMI,
     std::vector<outliner::Candidate> &RepeatedSequenceLocs,
     unsigned MinRepeats) const {
   if (RepeatedSequenceLocs.size() < MinRepeats)
@@ -2209,10 +2207,9 @@ Z80InstrInfo::getOutliningCandidateInfo(
       /*FrameConstructionID=*/0);
 }
 
-outliner::InstrType
-Z80InstrInfo::getOutliningTypeImpl(const MachineModuleInfo &MMI,
-                                   MachineBasicBlock::iterator &MIT,
-                                   unsigned Flags) const {
+outliner::InstrType Z80InstrInfo::getOutliningTypeImpl(
+    function_ref<MachineFunction *(const Function &)> GetMF,
+    MachineBasicBlock::iterator &MIT, unsigned Flags) const {
   MachineInstr &MI = *MIT;
   const TargetRegisterInfo *TRI = MI.getMF()->getSubtarget().getRegisterInfo();
 

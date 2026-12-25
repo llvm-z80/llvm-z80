@@ -26,5 +26,6 @@ llvm_tablegen(IntrinsicsWebAssembly.h -gen-intrinsic-enums -intrinsic-prefix=was
 llvm_tablegen(IntrinsicsX86.h -gen-intrinsic-enums -intrinsic-prefix=x86)
 llvm_tablegen(IntrinsicsXCore.h -gen-intrinsic-enums -intrinsic-prefix=xcore)
 llvm_tablegen(IntrinsicsVE.h -gen-intrinsic-enums -intrinsic-prefix=ve)
+llvm_tablegen(IntrinsicsPISA.h -gen-intrinsic-enums -intrinsic-prefix=pisa)
 llvm_tablegen(IntrinsicsZ80.h -gen-intrinsic-enums -intrinsic-prefix=z80)
 add_public_tablegen_target(intrinsics_gen)

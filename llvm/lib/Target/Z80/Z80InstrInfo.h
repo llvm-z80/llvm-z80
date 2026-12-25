@@ -643,13 +643,13 @@ public:
 
   std::optional<std::unique_ptr<outliner::OutlinedFunction>>
   getOutliningCandidateInfo(
-      const MachineModuleInfo &MMI,
       std::vector<outliner::Candidate> &RepeatedSequenceLocs,
       unsigned MinRepeats) const override;
 
-  outliner::InstrType getOutliningTypeImpl(const MachineModuleInfo &MMI,
-                                           MachineBasicBlock::iterator &MIT,
-                                           unsigned Flags) const override;
+  outliner::InstrType
+  getOutliningTypeImpl(function_ref<MachineFunction *(const Function &)> GetMF,
+                       MachineBasicBlock::iterator &MIT,
+                       unsigned Flags) const override;
 
   void buildOutlinedFrame(MachineBasicBlock &MBB, MachineFunction &MF,
                           const outliner::OutlinedFunction &OF) const override;

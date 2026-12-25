@@ -41,11 +41,6 @@ public:
 
   /// Returns the sdasz80 area of an ELF section, or "" if it has none.
   static StringRef getAreaName(StringRef Name);
-
-  void printSwitchToSection(const MCSection &Section, uint32_t Subsection,
-                            const Triple &T, raw_ostream &OS) const override;
-
-  bool useCodeAlign(const MCSection &Sec) const override { return false; }
 };
 
 /// Specifies the format of Z80 assembly files for z88dk (z80asm assembler).
@@ -55,11 +50,6 @@ public:
 
   /// Returns the z88dk name of an ELF section, or "" if it has none.
   static StringRef getSectionName(StringRef Name);
-
-  void printSwitchToSection(const MCSection &Section, uint32_t Subsection,
-                            const Triple &T, raw_ostream &OS) const override;
-
-  bool useCodeAlign(const MCSection &Sec) const override { return false; }
 };
 
 } // end namespace llvm

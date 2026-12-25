@@ -22,13 +22,12 @@
 define cc241 void @f(i16 %n, i16 %k) minsize optsize {
 ; CHECK-LABEL: _f:
 ; CHECK:       add hl,bc
-; CHECK-NEXT:  ld c,l
-; CHECK-NEXT:  ld b,h
-; CHECK-NEXT:  ld l,-4(ix)
-; CHECK-NEXT:  ld h,-3(ix)
+; CHECK-NEXT:  ex de,hl
+; CHECK-NEXT:  ld l,-6(ix)
+; CHECK-NEXT:  ld h,-5(ix)
 ; CHECK-NEXT:  ld sp,hl
-; CHECK:       ld -2(ix),c
-; CHECK-NEXT:  ld -1(ix),b
+; CHECK:       ld -2(ix),e
+; CHECK-NEXT:  ld -1(ix),d
 entry:
   br label %while.cond
 

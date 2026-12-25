@@ -14,6 +14,7 @@
 
 #include "InputFiles.h"
 #include "OutputSections.h"
+#include "RelocScan.h"
 #include "Symbols.h"
 #include "Target.h"
 #include "llvm/ADT/StringExtras.h"
@@ -34,6 +35,8 @@ public:
   uint32_t calcEFlags() const override;
   RelExpr getRelExpr(RelType type, const Symbol &s,
                      const uint8_t *loc) const override;
+  void scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
+                       unsigned shard) override;
   void relocate(uint8_t *loc, const Relocation &rel,
                 uint64_t val) const override;
   void relocateAlloc(InputSection &sec, uint8_t *buf) const override;
@@ -96,8 +99,7 @@ static std::string cpuName(uint32_t mach) {
 }
 
 static uint32_t getMach(InputFile *f) {
-  uint32_t mach = cast<ObjFile<ELF32LE>>(f)->getObj().getHeader().e_flags &
-                  EF_Z80_MACH_MSK;
+  uint32_t mach = f->eflags & EF_Z80_MACH_MSK;
   // binutils reads an object without a CPU value as plain Z80.
   return mach ? mach : EF_Z80_MACH_Z80;
 }
@@ -133,6 +135,31 @@ RelExpr Z80::getRelExpr(RelType type, const Symbol &s,
     return R_NONE;
   default:
     return R_ABS;
+  }
+}
+
+void Z80::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
+                          unsigned shard) {
+  RelocScan rs(ctx, &sec, shard);
+  sec.relocations.reserve(rels.size());
+  for (const Elf_Rela &rel : rels) {
+    uint32_t symIdx = rel.getSymbol(false);
+    Symbol &sym = sec.file->getSymbol(symIdx);
+    uint64_t offset = rel.r_offset;
+    RelType type = rel.getType(false);
+    if (sym.isUndefined() && symIdx != 0 &&
+        rs.maybeReportUndefined(cast<Undefined>(sym), offset))
+      continue;
+    switch (type) {
+    case R_Z80_NONE:
+      continue;
+    case R_Z80_8_PCREL:
+      rs.processR_PC(type, offset, rel.r_addend, sym);
+      continue;
+    default:
+      rs.process(R_ABS, type, offset, sym, rel.r_addend);
+      continue;
+    }
   }
 }
 
@@ -235,10 +262,8 @@ void Z80::checkLDH(InputSection &sec, uint8_t *buf) const {
 
 void Z80::relocateAlloc(InputSection &sec, uint8_t *buf) const {
   TargetInfo::relocateAlloc(sec, buf);
-  auto *file = dyn_cast_or_null<ObjFile<ELF32LE>>(sec.file);
-  if ((sec.flags & SHF_EXECINSTR) && file &&
-      (file->getObj().getHeader().e_flags & EF_Z80_MACH_MSK) ==
-          EF_Z80_MACH_SM83)
+  if ((sec.flags & SHF_EXECINSTR) && sec.file &&
+      (sec.file->eflags & EF_Z80_MACH_MSK) == EF_Z80_MACH_SM83)
     checkLDH(sec, buf);
 }
 
