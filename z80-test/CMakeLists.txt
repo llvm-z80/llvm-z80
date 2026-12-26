@@ -193,13 +193,14 @@ set(z80_lit_paths
   ${LLVM_MAIN_SRC_DIR}/test/MC/Z80
   ${LLVM_MAIN_SRC_DIR}/test/Transforms/LoopStrengthReduce/Z80
   ${LLVM_MAIN_SRC_DIR}/test/Transforms/SLPVectorizer/Z80
-  ${LLVM_MAIN_SRC_DIR}/test/tools/llvm-mca/Z80)
+  ${LLVM_MAIN_SRC_DIR}/test/tools/llvm-mca/Z80
+  ${LLVM_MAIN_SRC_DIR}/test/tools/llvm-objdump/ELF/Z80)
 # The tools are listed by hand, since the *-test-depends targets also build
 # every unit test.
 set(z80_test_depends
   FileCheck count not split-file yaml2obj llvm-config llc opt llvm-mc
   llvm-mca llvm-objdump llvm-objcopy llvm-readobj llvm-readelf llvm-ar
-  llvm-dwarfdump llvm-symbolizer)
+  llvm-dwarfdump llvm-symbolizer llvm-nm)
 if(TARGET z80-run)
   list(APPEND z80_test_depends z80-run)
 endif()
@@ -224,6 +225,13 @@ if("lld" IN_LIST LLVM_ENABLE_PROJECTS)
   list(APPEND z80_lit_paths ${lld_z80_tests})
   list(APPEND z80_test_depends lld)
 endif()
+file(GLOB llvm_tool_z80_tests CONFIGURE_DEPENDS
+  ${LLVM_MAIN_SRC_DIR}/test/tools/*/*z80*
+  ${LLVM_MAIN_SRC_DIR}/test/tools/*/*sm83*)
+list(APPEND z80_lit_paths ${llvm_tool_z80_tests})
+# file(GLOB) is case-insensitive on macOS, so *z80* also matches the Z80
+# directories listed above.
+list(REMOVE_DUPLICATES z80_lit_paths)
 
 add_lit_testsuite(check-z80 "Running the Z80 tests"
   ${z80_lit_paths}
