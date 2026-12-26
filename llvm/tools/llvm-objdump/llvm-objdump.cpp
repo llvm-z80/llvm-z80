@@ -1593,17 +1593,12 @@ static void dumpELFData(uint64_t SectionAddr, uint64_t Index, uint64_t End,
   }
 }
 
-// Print one row of a Z80 $d region in the dumpELFData format, up to 8 bytes
-// and stopping at the next mapping symbol. The caller ends the line, so that
-// relocations in the row are printed after it.
+// Print one row of a Z80 $d region in the dumpELFData format, up to 8 bytes.
+// The caller ends the line, so that relocations in the row are printed after
+// it.
 static uint64_t dumpZ80ELFData(uint64_t SectionAddr, uint64_t Index,
                                uint64_t End, ArrayRef<uint8_t> Bytes,
-                               ArrayRef<MappingSymbolPair> MappingSymbols,
                                raw_ostream &OS) {
-  auto Next = partition_point(
-      MappingSymbols, [Index](const auto &Val) { return Val.first <= Index; });
-  if (Next != MappingSymbols.end())
-    End = std::min(End, Next->first);
   uint64_t Size = std::min<uint64_t>(End - Index, 8);
   OS << format("%8" PRIx64 ":", SectionAddr + Index);
   std::string Ascii;
@@ -2528,8 +2523,7 @@ disassembleObject(ObjectFile &Obj, const ObjectFile &DbgObj,
         }
 
         if (DumpARMELFData && isZ80Elf(Obj)) {
-          Size = dumpZ80ELFData(SectionAddr, Index, End, Bytes, MappingSymbols,
-                                FOS);
+          Size = dumpZ80ELFData(SectionAddr, Index, End, Bytes, FOS);
         } else if (DumpARMELFData) {
           Size = dumpARMELFData(SectionAddr, Index, End, Obj, Bytes,
                                 MappingSymbols, *DT->SubtargetInfo, FOS);

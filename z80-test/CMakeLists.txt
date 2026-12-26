@@ -232,6 +232,13 @@ if("lld" IN_LIST LLVM_ENABLE_PROJECTS)
   list(APPEND z80_lit_paths ${lld_z80_tests})
   list(APPEND z80_test_depends lld)
 endif()
+file(GLOB llvm_tool_z80_tests CONFIGURE_DEPENDS
+  ${LLVM_MAIN_SRC_DIR}/test/tools/*/*z80*
+  ${LLVM_MAIN_SRC_DIR}/test/tools/*/*sm83*)
+list(APPEND z80_lit_paths ${llvm_tool_z80_tests})
+# file(GLOB) is case-insensitive on macOS, so *z80* also matches the Z80
+# directories listed above.
+list(REMOVE_DUPLICATES z80_lit_paths)
 
 add_lit_testsuite(check-z80 "Running the Z80 tests"
   ${z80_lit_paths}
