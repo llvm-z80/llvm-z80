@@ -100,6 +100,12 @@ MVT Z80TargetLowering::getRegisterTypeForCallingConv(LLVMContext &Context,
   return TargetLowering::getRegisterTypeForCallingConv(Context, CC, VT);
 }
 
+void Z80TargetLowering::HandleByVal(CCState *State, unsigned &Size,
+                                    Align Alignment) const {
+  for (MCPhysReg Reg : {Z80::A, Z80::B, Z80::C, Z80::D, Z80::E, Z80::H, Z80::L})
+    State->AllocateReg(Reg);
+}
+
 unsigned Z80TargetLowering::getNumRegistersForCallingConv(LLVMContext &Context,
                                                           CallingConv::ID CC,
                                                           EVT VT) const {
