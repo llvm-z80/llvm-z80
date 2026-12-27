@@ -28,8 +28,8 @@ include "Z80Schedule.td"
 include "Z80Devices.td"
 include "Z80Combine.td"
 
-include "Z80CallingConv.td"
 include "SM83CallingConv.td"
+include "Z80CallingConv.td"
 
 def Z80InstrInfoDef : InstrInfo {
   let guessInstructionProperties = false;

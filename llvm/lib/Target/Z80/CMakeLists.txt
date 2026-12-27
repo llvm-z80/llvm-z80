@@ -4,6 +4,7 @@ set(LLVM_TARGET_DEFINITIONS Z80.td)
 
 llvm_tablegen(Z80GenAsmMatcher.inc -gen-asm-matcher)
 llvm_tablegen(Z80GenAsmWriter.inc -gen-asm-writer)
+llvm_tablegen(Z80GenCallingConv.inc -gen-callingconv)
 llvm_tablegen(Z80GenDisassemblerTables.inc -gen-disassembler)
 llvm_tablegen(Z80GenGlobalISel.inc -gen-global-isel)
 llvm_tablegen(Z80GenPreLegalizeGICombiner.inc -gen-global-isel-combiner
@@ -20,10 +21,10 @@ llvm_tablegen(Z80GenSubtargetInfo.inc -gen-subtarget)
 add_public_tablegen_target(Z80CommonTableGen)
 
 add_llvm_target(Z80CodeGen
-  SM83CallLowering.cpp
   Z80AccumulatorCopies.cpp
   Z80AsmPrinter.cpp
   Z80BranchCleanup.cpp
+  Z80CallingConv.cpp
   Z80CallLowering.cpp
   Z80CheckUnsupported.cpp
   Z80CodeGenPassBuilder.cpp
