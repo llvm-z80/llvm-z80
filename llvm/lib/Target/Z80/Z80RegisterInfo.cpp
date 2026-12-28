@@ -444,7 +444,40 @@ static void expandSpillGR16LargeOffset(MachineBasicBlock &MBB,
   bool PreserveFlags = isFlagsLiveAfter(MI, TRI);
   auto NextIt = std::next(MachineBasicBlock::iterator(MI));
 
-  if (SrcReg == Z80::HL) {
+  if (SrcReg == Z80::IY) {
+    // IY has no accessible sub-registers, and the temp holds the offset while
+    // HL is formed. Push the value, compute the address, pop it into the temp.
+    Register TempReg;
+    if (!isRegLiveAt(Z80::DE, MBB, NextIt, TRI))
+      TempReg = Z80::DE;
+    else
+      TempReg = Z80::BC;
+
+    bool NeedSaveHL = isRegLiveAt(Z80::HL, MBB, NextIt, TRI);
+    bool NeedSaveTemp = isRegLiveAt(TempReg, MBB, NextIt, TRI);
+
+    if (NeedSaveHL)
+      emitHLSavePush(MBB, MI, DL, TII);
+    if (NeedSaveTemp)
+      Z80::emitPairSavePush(MBB, MI, DL, TII, TempReg);
+    BuildMI(MBB, MI, DL, TII.get(Z80::PUSH_IY)); // push data
+
+    emitLargeOffsetAddr(MBB, MI, DL, TII, Offset, TempReg, PreserveFlags);
+
+    // Pop the IY value into TempReg.
+    BuildMI(MBB, MI, DL, TII.get(getPopOpcode(TempReg)));
+
+    Register TempLo = (TempReg == Z80::BC) ? Z80::C : Z80::E;
+    Register TempHi = (TempReg == Z80::BC) ? Z80::B : Z80::D;
+    Z80::buildStoreHL(MBB, MI, DL, TII, TempLo);
+    Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
+    Z80::buildStoreHL(MBB, MI, DL, TII, TempHi);
+
+    if (NeedSaveTemp)
+      BuildMI(MBB, MI, DL, TII.get(getPopOpcode(TempReg)));
+    if (NeedSaveHL)
+      BuildMI(MBB, MI, DL, TII.get(Z80::POP_HL));
+  } else if (SrcReg == Z80::HL) {
     // HL is both the value to store and the address register.
     // Strategy: push HL (data), compute address, pop data into temp.
     Register TempReg;
@@ -516,7 +549,42 @@ static void expandReloadGR16LargeOffset(MachineBasicBlock &MBB,
   bool PreserveFlags = isFlagsLiveAfter(MI, TRI);
   auto NextIt = std::next(MachineBasicBlock::iterator(MI));
 
-  if (DstReg == Z80::HL) {
+  if (DstReg == Z80::IY) {
+    // IY has no accessible sub-registers. Load into a temp pair, then
+    // transfer it to IY via PUSH/POP.
+    Register TempReg;
+    if (!isRegLiveAt(Z80::BC, MBB, NextIt, TRI))
+      TempReg = Z80::BC;
+    else if (!isRegLiveAt(Z80::DE, MBB, NextIt, TRI))
+      TempReg = Z80::DE;
+    else
+      TempReg = Z80::BC;
+
+    bool NeedSaveHL = isRegLiveAt(Z80::HL, MBB, NextIt, TRI);
+    bool NeedSaveTemp = isRegLiveAt(TempReg, MBB, NextIt, TRI);
+
+    if (NeedSaveHL)
+      emitHLSavePush(MBB, MI, DL, TII);
+    if (NeedSaveTemp)
+      Z80::emitPairSavePush(MBB, MI, DL, TII, TempReg);
+
+    emitLargeOffsetAddr(MBB, MI, DL, TII, Offset, TempReg, PreserveFlags);
+
+    Register TempLo = (TempReg == Z80::BC) ? Z80::C : Z80::E;
+    Register TempHi = (TempReg == Z80::BC) ? Z80::B : Z80::D;
+    Z80::buildLoadHL(MBB, MI, DL, TII, TempLo);
+    Z80::buildIncDec16(MBB, MI, DL, TII, Z80::INC_rr, Z80::HL);
+    Z80::buildLoadHL(MBB, MI, DL, TII, TempHi);
+
+    // Transfer TempReg to IY via PUSH/POP.
+    Z80::emitPairSavePush(MBB, MI, DL, TII, TempReg);
+    BuildMI(MBB, MI, DL, TII.get(Z80::POP_IY));
+
+    if (NeedSaveTemp)
+      BuildMI(MBB, MI, DL, TII.get(getPopOpcode(TempReg)));
+    if (NeedSaveHL)
+      BuildMI(MBB, MI, DL, TII.get(Z80::POP_HL));
+  } else if (DstReg == Z80::HL) {
     // HL is the destination, but also used for address computation.
     // Load into a temp pair, then copy to HL.
     Register TempReg;

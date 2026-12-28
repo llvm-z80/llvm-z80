@@ -1,0 +1,121 @@
+# RUN: llc -verify-machineinstrs -mtriple=z80 -passes=prolog-epilog %s -o - | FileCheck %s
+#
+# With a frame pointer, a 16-bit slot beyond IX+d is reached through HL formed
+# from IX and an offset in BC or DE. IY can be spilled or reloaded there too,
+# for example the target of an indirect call, and it has no byte halves, so
+# its value moves through the temp pair with PUSH/POP.
+
+--- |
+  define void @reload_iy() "frame-pointer"="all" { ret void }
+  define void @reload_iy_all_live() "frame-pointer"="all" { ret void }
+  define void @spill_iy() "frame-pointer"="all" { ret void }
+  define void @spill_iy_all_live() "frame-pointer"="all" { ret void }
+...
+---
+name:            reload_iy
+tracksRegLiveness: true
+stack:
+  - { id: 0, size: 200, alignment: 1 }
+  - { id: 1, size: 2, alignment: 1 }
+body:             |
+  bb.0:
+    liveins: $ix
+    $iy = RELOAD_ANY16 %stack.1, 0 :: (load (s16) from %stack.1, align 1)
+    RET implicit $iy
+...
+---
+# CHECK-LABEL: name: reload_iy
+# CHECK:      $h = LD_r_IXd -1
+# CHECK-NEXT: PUSH_IX
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: $bc = LD_rr_nn 65334
+# CHECK-NEXT: ADD_HL_rr $bc
+# CHECK-NEXT: $c = LD_r_HLind
+# CHECK-NEXT: $hl = INC_rr $hl
+# CHECK-NEXT: $b = LD_r_HLind
+# CHECK-NEXT: PUSH_BC
+# CHECK-NEXT: POP_IY
+# CHECK-NEXT: LD_SP_IX
+---
+name:            reload_iy_all_live
+tracksRegLiveness: true
+stack:
+  - { id: 0, size: 200, alignment: 1 }
+  - { id: 1, size: 2, alignment: 1 }
+body:             |
+  bb.0:
+    liveins: $bc, $de, $hl, $ix
+    $iy = RELOAD_ANY16 %stack.1, 0 :: (load (s16) from %stack.1, align 1)
+    RET implicit $iy, implicit $bc, implicit $de, implicit $hl
+...
+---
+# CHECK-LABEL: name: reload_iy_all_live
+# CHECK:      $h = LD_r_IXd -1
+# CHECK-NEXT: PUSH_HL
+# CHECK-NEXT: PUSH_BC
+# CHECK-NEXT: PUSH_IX
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: $bc = LD_rr_nn 65334
+# CHECK-NEXT: ADD_HL_rr $bc
+# CHECK-NEXT: $c = LD_r_HLind
+# CHECK-NEXT: $hl = INC_rr $hl
+# CHECK-NEXT: $b = LD_r_HLind
+# CHECK-NEXT: PUSH_BC
+# CHECK-NEXT: POP_IY
+# CHECK-NEXT: POP_BC
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: LD_SP_IX
+---
+name:            spill_iy
+tracksRegLiveness: true
+stack:
+  - { id: 0, size: 200, alignment: 1 }
+  - { id: 1, size: 2, alignment: 1 }
+body:             |
+  bb.0:
+    liveins: $iy, $ix
+    SPILL_ANY16 killed $iy, %stack.1, 0 :: (store (s16) into %stack.1, align 1)
+    RET
+...
+---
+# CHECK-LABEL: name: spill_iy
+# CHECK:      $h = LD_r_IXd -1
+# CHECK-NEXT: PUSH_IY
+# CHECK-NEXT: PUSH_IX
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: $de = LD_rr_nn 65334
+# CHECK-NEXT: ADD_HL_rr $de
+# CHECK-NEXT: POP_DE
+# CHECK-NEXT: LD_HLind_r $e
+# CHECK-NEXT: $hl = INC_rr $hl
+# CHECK-NEXT: LD_HLind_r $d
+# CHECK-NEXT: LD_SP_IX
+---
+name:            spill_iy_all_live
+tracksRegLiveness: true
+stack:
+  - { id: 0, size: 200, alignment: 1 }
+  - { id: 1, size: 2, alignment: 1 }
+body:             |
+  bb.0:
+    liveins: $bc, $de, $hl, $iy, $ix
+    SPILL_ANY16 killed $iy, %stack.1, 0 :: (store (s16) into %stack.1, align 1)
+    RET implicit $bc, implicit $de, implicit $hl
+...
+---
+# CHECK-LABEL: name: spill_iy_all_live
+# CHECK:      $h = LD_r_IXd -1
+# CHECK-NEXT: PUSH_HL
+# CHECK-NEXT: PUSH_BC
+# CHECK-NEXT: PUSH_IY
+# CHECK-NEXT: PUSH_IX
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: $bc = LD_rr_nn 65334
+# CHECK-NEXT: ADD_HL_rr $bc
+# CHECK-NEXT: POP_BC
+# CHECK-NEXT: LD_HLind_r $c
+# CHECK-NEXT: $hl = INC_rr $hl
+# CHECK-NEXT: LD_HLind_r $b
+# CHECK-NEXT: POP_BC
+# CHECK-NEXT: POP_HL
+# CHECK-NEXT: LD_SP_IX
