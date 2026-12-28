@@ -21,10 +21,9 @@ ___z80_memset_builtin:
     ld      h, d
     ld      l, e            ; HL = dst, the pointer SM83 can step
     ; Count C down to zero B times, with B one higher when C starts nonzero.
-    inc     c
-    dec     c
-    jr      z, ___z80_memset_loop
-    inc     b
+    inc b
+    dec bc
+    inc c
 ___z80_memset_loop:
     ld      (hl+), a
     dec     c
