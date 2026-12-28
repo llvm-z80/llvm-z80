@@ -22,10 +22,9 @@ ___z80_memcpy_builtin:
     ld      c, l            ; BC = n
     pop     hl              ; HL = src, the pointer SM83 can step
     ; Count C down to zero B times, with B one higher when C starts nonzero.
-    inc     c
-    dec     c
-    jr      z, ___z80_memcpy_loop
-    inc     b
+    inc b
+    dec bc
+    inc c
 ___z80_memcpy_loop:
     ld      a, (hl+)
     ld      (de), a
