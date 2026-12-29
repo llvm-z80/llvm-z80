@@ -59,17 +59,8 @@ Z80TargetLowering::Z80TargetLowering(const Z80TargetMachine &TM,
   // the runtime does not provide, so it fails to link rather than look atomic.
   setMaxAtomicSizeInBitsSupported(8);
 
-  // Z80 has limited jump table support
-  setMaximumJumpTableSize(std::min(256u, getMaximumJumpTableSize()));
-
-  // Measured over the test suite at Os: on SM83 a switch of up to seven
-  // cases compiles smaller as a comparison tree than as a table (35 bytes
-  // on the one such switch in the suite, and every micro-sweep size up to
-  // eight cases), while on Z80 the generic threshold of four is already
-  // the size optimum, so only SM83 moves. Raising either past sixteen
-  // costs hundreds of bytes on interpreter-style dense switches.
-  if (STI.isSM83())
-    setMinimumJumpTableEntries(8);
+  // Below seven cases, compares are usually faster than a jump table.
+  setMinimumJumpTableEntries(7);
 }
 
 const char *Z80TargetLowering::getRequiredLibcallName(RTLIB::Libcall LC,
