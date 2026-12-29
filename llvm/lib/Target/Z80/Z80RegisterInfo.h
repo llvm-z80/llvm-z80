@@ -55,9 +55,6 @@ public:
 
   Register getFrameRegister(const MachineFunction &MF) const override;
 
-  // Return the name of a register for inline assembly
-  StringRef getRegAsmName(MCRegister Reg) const override;
-
   // Return the register with the given assembly name, or none
   MCRegister getRegByAsmName(StringRef Name) const;
 

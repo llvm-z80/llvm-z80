@@ -8,6 +8,8 @@
 @ro_zeros = constant [8 x i8] zeroinitializer
 @ro_mixed = constant { [8 x i8], i16 } { [8 x i8] zeroinitializer, i16 1 }
 @bss_zeros = global [64 x i8] zeroinitializer
+@bss_static = internal global [64 x i8] zeroinitializer
+@bss_common = common global [64 x i8] zeroinitializer
 
 ; CHECK-LABEL: _ro_zeros:
 ; CHECK-NOT:     .ds
@@ -21,3 +23,11 @@
 ; CHECK:       .area _BSS
 ; CHECK-LABEL: _bss_zeros:
 ; CHECK:         .ds 64
+
+; CHECK-NOT:     .area
+; CHECK-LABEL: _bss_static:
+; CHECK-NEXT:    .ds 64
+
+; CHECK:         .globl _bss_common
+; CHECK-LABEL: _bss_common:
+; CHECK-NEXT:    .ds 64

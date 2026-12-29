@@ -1475,39 +1475,6 @@ Register Z80RegisterInfo::getFrameRegister(const MachineFunction &MF) const {
   return TFI->hasFP(MF) ? Z80::IX : Z80::SP;
 }
 
-StringRef Z80RegisterInfo::getRegAsmName(MCRegister Reg) const {
-  switch (Reg.id()) {
-  case Z80::A:
-    return "a";
-  case Z80::B:
-    return "b";
-  case Z80::C:
-    return "c";
-  case Z80::D:
-    return "d";
-  case Z80::E:
-    return "e";
-  case Z80::H:
-    return "h";
-  case Z80::L:
-    return "l";
-  case Z80::BC:
-    return "bc";
-  case Z80::DE:
-    return "de";
-  case Z80::HL:
-    return "hl";
-  case Z80::IX:
-    return "ix";
-  case Z80::IY:
-    return "iy";
-  case Z80::SP:
-    return "sp";
-  default:
-    return "";
-  }
-}
-
 #define GET_REGISTER_MATCHER
 #include "Z80GenAsmMatcher.inc"
 

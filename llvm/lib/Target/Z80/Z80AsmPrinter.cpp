@@ -1,51 +1,41 @@
-//===-- Z80AsmPrinter.cpp - Z80 LLVM assembly writer ----------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file contains a printer that converts from our internal representation
-// of machine-dependent LLVM code to Z80 assembly language.
-//
+///
+/// \file
+/// This file implements the Z80 assembly printer.
+///
 //===----------------------------------------------------------------------===//
 
 #include "Z80AsmPrinter.h"
-#include "MCTargetDesc/Z80AsmBackend.h"
+#include "MCTargetDesc/Z80InstPrinter.h"
 #include "MCTargetDesc/Z80MCExpr.h"
 #include "MCTargetDesc/Z80MCTargetDesc.h"
-#include "MCTargetDesc/Z80TargetStreamer.h"
 #include "TargetInfo/Z80TargetInfo.h"
 #include "Z80MCInstLower.h"
-#include "Z80MachineFunctionInfo.h"
-#include "Z80RegisterInfo.h"
 #include "Z80SDCCDebug.h"
-#include "Z80Subtarget.h"
-
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/BinaryFormat/Z80Flags.h"
 #include "llvm/CodeGen/AsmPrinter.h"
 #include "llvm/CodeGen/AsmPrinterAnalysis.h"
 #include "llvm/CodeGen/AsmPrinterHandler.h"
-#include "llvm/CodeGen/MachineFrameInfo.h"
-#include "llvm/CodeGen/MachineJumpTableInfo.h"
-#include "llvm/CodeGen/TargetFrameLowering.h"
+#include "llvm/CodeGen/MachinePassManager.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/GlobalVariable.h"
-#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/MCAsmInfo.h"
-#include "llvm/MC/MCAssembler.h"
 #include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCStreamer.h"
 #include "llvm/MC/TargetRegistry.h"
-#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Target/TargetLoweringObjectFile.h"
+#include "llvm/Target/TargetMachine.h"
 
 using namespace llvm;
 
@@ -53,77 +43,81 @@ using namespace llvm;
 
 namespace {
 
-// Emit z80asm C_LINE directives. beginInstruction runs before AsmPrinter
-// queues the verbose-asm comments. So these comments stay on the instruction.
+// Emit z88dk-z80asm C_LINE directives.
 class Z80CLineHandler : public AsmPrinterHandler {
   AsmPrinter &AP;
-  unsigned LastLine = 0;
-  StringRef LastFile;
-  const DIScope *LastScope = nullptr;
+  std::string LastCLine;
+  StringSet<> SkippedFiles;
+
+  // A C_LINE string should be raw text with no escapes.
+  static bool isValidText(StringRef S) {
+    return S.find_first_of("\"\r\n") == StringRef::npos;
+  }
+
+  void emitCLine(unsigned Line, StringRef File, StringRef Func) {
+    if (!Line || File.empty())
+      return;
+    if (!isValidText(File)) {
+      if (SkippedFiles.insert(File).second)
+        AP.OutContext.reportWarning(
+            SMLoc(), "C_LINE skipped: filename contains quotes or line breaks");
+      return;
+    }
+
+    std::string Location = File.str();
+    if (!Func.empty() && isValidText(Func))
+      Location += "::" + Func.str();
+    std::string CLine =
+        ("\tC_LINE " + Twine(Line) + ", \"" + Location + "\"").str();
+    if (CLine == LastCLine)
+      return;
+    AP.OutStreamer->emitRawText(CLine);
+    LastCLine = std::move(CLine);
+  }
 
 public:
   explicit Z80CLineHandler(AsmPrinter &AP) : AP(AP) {}
 
+  void beginFunction(const MachineFunction *MF) override {
+    LastCLine.clear();
+    // The prologue and argument loads have no debug location. So we should
+    // start with the line of the function body.
+    if (const DISubprogram *SP = MF->getFunction().getSubprogram())
+      emitCLine(SP->getScopeLine(), SP->getFilename(), SP->getName());
+  }
+
   void beginInstruction(const MachineInstr *MI) override {
     if (MI->isMetaInstruction())
       return;
-    const DILocation *Loc = MI->getDebugLoc();
-    if (!Loc)
-      return;
-    unsigned Line = Loc->getLine();
-    if (!Line)
-      return;
-    StringRef File = Loc->getFilename();
-    const DIScope *Scope = Loc->getScope();
-    if (Line == LastLine && File == LastFile && Scope == LastScope)
-      return;
-
-    // A C_LINE string is raw text with no escapes.
-    if (File.find_first_of("\"\r\n") != StringRef::npos) {
-      AP.OutContext.reportWarning(
-          SMLoc(), "C_LINE skipped: filename contains quotes or line breaks");
-      return;
-    }
-
-    std::string Scope2 = File.str();
-    if (const auto *LS = dyn_cast<DILocalScope>(Scope))
-      if (const DISubprogram *SP = LS->getSubprogram()) {
-        StringRef Func = SP->getName();
-        if (!Func.empty() && Func.find_first_of("\"\r\n") == StringRef::npos)
-          Scope2 += "::" + Func.str();
-      }
-
-    AP.OutStreamer->emitRawText("\tC_LINE " + Twine(Line) + ", \"" + Scope2 +
-                                "\"");
-    LastLine = Line;
-    LastFile = File;
-    LastScope = Scope;
+    // C_LINE cannot take the verbose-asm comments of the instruction.
+    // AsmPrinter queues these comments after beginInstruction.
+    if (const DILocation *Loc = MI->getDebugLoc())
+      emitCLine(Loc->getLine(), Loc->getFilename(),
+                Loc->getScope()->getSubprogram()->getName());
   }
 
-  void endModule() override {}
-  void beginFunction(const MachineFunction *) override {}
   void endFunction(const MachineFunction *) override {}
+  void endModule() override {}
 };
 
 class Z80AsmPrinter : public AsmPrinter {
   Z80MCInstLower InstLowering;
+
+  // Generated by TableGen.
+  bool lowerPseudoInstExpansion(const MachineInstr *MI, MCInst &Inst);
+
+  // Wrapper needed for tblgenned pseudo lowering.
+  bool lowerOperand(const MachineOperand &MO, MCOperand &MCOp) {
+    return InstLowering.lowerOperand(MO, MCOp);
+  }
 
 public:
   explicit Z80AsmPrinter(TargetMachine &TM,
                          std::unique_ptr<MCStreamer> Streamer)
       : AsmPrinter(TM, std::move(Streamer)), InstLowering(OutContext, *this) {}
 
-  // Generated by TableGen.
-  bool lowerPseudoInstExpansion(const MachineInstr *MI, MCInst &Inst);
-
-  // Wrapper needed for tblgenned pseudo lowering.
-  void lowerOperand(const MachineOperand &MO, MCOperand &MCOp);
-
-  const MCExpr *lowerConstant(const Constant *CV,
-                              const Constant *BaseCV = nullptr,
-                              uint64_t Offset = 0) override;
-
-  void EmitToStreamer(MCStreamer &S, MCInst &Inst);
+  const MCExpr *lowerConstant(const Constant *CV, const Constant *BaseCV,
+                              uint64_t Offset) override;
 
   void emitInstruction(const MachineInstr *MI) override;
 
@@ -139,13 +133,11 @@ public:
 
   void emitGlobalVariable(const GlobalVariable *GV) override;
 
-  void emitJumpTableInfo() override;
-
   void emitEndOfAsmFile(Module &M) override;
 };
 
-// Simple pseudo-instructions have their lowering (with expansion to real
-// instructions) auto-generated.
+} // namespace
+
 #include "Z80GenMCPseudoLowering.inc"
 
 const MCExpr *Z80AsmPrinter::lowerConstant(const Constant *CV,
@@ -162,15 +154,10 @@ const MCExpr *Z80AsmPrinter::lowerConstant(const Constant *CV,
   return AsmPrinter::lowerConstant(CV, BaseCV, Offset);
 }
 
-void Z80AsmPrinter::EmitToStreamer(MCStreamer &S, MCInst &Inst) {
-  Z80AsmBackend::translateOpcodeToSubtarget(Inst, MF->getSubtarget());
-  // If this instruction contains an out-of-range immediate address, perform an
-  // early relax.
-  Z80AsmBackend::relaxForImmediate(Inst, MF->getSubtarget<Z80Subtarget>());
-  AsmPrinter::EmitToStreamer(S, Inst);
-}
-
 void Z80AsmPrinter::emitInstruction(const MachineInstr *MI) {
+  Z80_MC::verifyInstructionPredicates(MI->getOpcode(),
+                                      getSubtargetInfo().getFeatureBits());
+
   // Do any auto-generated pseudo lowerings.
   if (MCInst OutInst; lowerPseudoInstExpansion(MI, OutInst)) {
     EmitToStreamer(*OutStreamer, OutInst);
@@ -182,38 +169,29 @@ void Z80AsmPrinter::emitInstruction(const MachineInstr *MI) {
   EmitToStreamer(*OutStreamer, Inst);
 }
 
-void Z80AsmPrinter::lowerOperand(const MachineOperand &MO, MCOperand &MCOp) {
-  if (!InstLowering.lowerOperand(MO, MCOp))
-    llvm_unreachable("Failed to lower operand.");
-}
-
 bool Z80AsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
                                     const char *ExtraCode, raw_ostream &OS) {
   if (!AsmPrinter::PrintAsmOperand(MI, OpNo, ExtraCode, OS))
     return false;
 
-  const MachineOperand &MO = MI->getOperand(OpNo);
-  const MachineFunction &MF = *MO.getParent()->getMF();
-  const Z80RegisterInfo &TRI =
-      *MF.getSubtarget<Z80Subtarget>().getRegisterInfo();
-
-  switch (MO.getType()) {
-  default:
-    errs() << "Unsupported inline asm operand: " << MO << "\n";
+  // Unknown modifier.
+  if (ExtraCode && ExtraCode[0])
     return true;
+
+  const MachineOperand &MO = MI->getOperand(OpNo);
+  switch (MO.getType()) {
   case MachineOperand::MO_Immediate:
     OS << MO.getImm();
-    break;
+    return false;
   case MachineOperand::MO_GlobalAddress:
-    OS << MO.getGlobal()->getName();
-    break;
-  case MachineOperand::MO_Register: {
-    Register Reg = MO.getReg();
-    OS << TRI.getRegAsmName(Reg);
-    break;
+    PrintSymbolOperand(MO, OS);
+    return false;
+  case MachineOperand::MO_Register:
+    OS << Z80InstPrinter::getRegisterName(MO.getReg());
+    return false;
+  default:
+    return true;
   }
-  }
-  return false;
 }
 
 bool Z80AsmPrinter::PrintAsmMemoryOperand(const MachineInstr *MI, unsigned OpNo,
@@ -225,8 +203,6 @@ bool Z80AsmPrinter::PrintAsmMemoryOperand(const MachineInstr *MI, unsigned OpNo,
 }
 
 void Z80AsmPrinter::emitStartOfAsmFile(Module &M) {
-  if (MAI.isZ88DK() && OutStreamer->hasRawTextSupport())
-    addAsmPrinterHandler(std::make_unique<Z80CLineHandler>(*this));
   if (!MAI.isSDCC() && !MAI.isZ88DK())
     return;
   StringRef Format = MAI.isSDCC() ? "sdasz80" : "z88dk";
@@ -235,174 +211,76 @@ void Z80AsmPrinter::emitStartOfAsmFile(Module &M) {
       OutContext.reportWarning(SMLoc(), "weak linkage of '" + GV.getName() +
                                             "' is ignored in the " + Format +
                                             " format");
-  for (const Function &F : M)
-    if (!F.isDeclaration() && F.getAlign() && *F.getAlign() > 1)
-      OutContext.reportWarning(SMLoc(), "alignment of '" + F.getName() +
+
+  auto WarnAlignment = [&](const auto &GO) {
+    if (!GO.isDeclaration() && GO.getAlign() && *GO.getAlign() > 1)
+      OutContext.reportWarning(SMLoc(), "alignment of '" + GO.getName() +
                                             "' is ignored in the " + Format +
                                             " format");
+  };
+  for_each(M.functions(), WarnAlignment);
+  for_each(M.globals(), WarnAlignment);
 }
 
 bool Z80AsmPrinter::doInitialization(Module &M) {
   AsmPrinter::doInitialization(M);
+  if (!OutStreamer->hasRawTextSupport() || !hasDebugInfo())
+    return false;
 
-  // The ELF format gets its debug information from DwarfDebug, and the
-  // sdasz80 format gets the debug symbols of SDCC. A module without compile
-  // units has no debug information. An object file takes no raw text, so
-  // only a listing gets the symbols. The base call has already run
-  // beginModule on its handlers, so Z80SDCCDebug gets no beginModule.
-  if (MAI.isSDCC() && OutStreamer->hasRawTextSupport() &&
-      !M.debug_compile_units().empty())
+  if (MAI.isSDCC())
     Handlers.push_back(std::make_unique<Z80SDCCDebug>(*this, M));
+  else if (MAI.isZ88DK())
+    Handlers.push_back(std::make_unique<Z80CLineHandler>(*this));
 
   return false;
 }
 
-// Whether \p GV has no explicit section, or a section that becomes _DATA or
-// _BSS.
-static bool hasDefaultDataSection(const GlobalVariable *GV) {
-  if (!GV->hasSection())
-    return true;
-  StringRef Name = GV->getSection();
-  return Name == ".data" || Name.starts_with(".data.") || Name == ".bss" ||
-         Name.starts_with(".bss.");
-}
-
 void Z80AsmPrinter::emitGlobalVariable(const GlobalVariable *GV) {
-  // SDCC's crt0 clears _DATA and fills _INITIALIZED, but leaves _BSS alone.
-  if (MAI.isSDCC() && TM.getTargetTriple().getEnvironment() == Triple::SDCC &&
-      GV->hasInitializer() && !GV->isConstant() &&
-      (GV->hasExternalLinkage() || GV->hasLocalLinkage() ||
-       GV->hasWeakLinkage() || GV->hasLinkOnceLinkage()) &&
-      !GV->isThreadLocal() && hasDefaultDataSection(GV) &&
-      GV->getAddressSpace() == 0) {
-    const DataLayout &DL = GV->getDataLayout();
-    MCSymbol *GVSym = getSymbol(GV);
-    uint64_t Size = DL.getTypeAllocSize(GV->getValueType());
-
-    if (getGVAlignment(GV, DL) != Align(1)) {
-      GV->getContext().emitError("SDCC initialized data requires alignment 1");
-      return;
-    }
-
-    if (GV->getInitializer()->isNullValue()) {
-      // Zero integers and all-zero aggregates can go in the _DATA section.
-      OutStreamer->switchSection(OutContext.getELFSection(
-          "_DATA", ELF::SHT_NOBITS, ELF::SHF_ALLOC | ELF::SHF_WRITE));
-      emitLinkage(GV, GVSym);
-      OutStreamer->emitLabel(GVSym);
-      OutStreamer->emitZeros(Size);
-    } else {
-      OutStreamer->switchSection(OutContext.getELFSection(
-          "_INITIALIZED", ELF::SHT_NOBITS, ELF::SHF_ALLOC | ELF::SHF_WRITE));
-      emitLinkage(GV, GVSym);
-      OutStreamer->emitLabel(GVSym);
-      OutStreamer->emitZeros(Size);
-
-      OutStreamer->switchSection(OutContext.getELFSection(
-          "_INITIALIZER", ELF::SHT_PROGBITS, ELF::SHF_ALLOC));
-      emitGlobalConstant(DL, GV->getInitializer());
-    }
+  if ((!MAI.isSDCC() && !MAI.isZ88DK()) || GV->isDeclarationForLinker() ||
+      GV->hasAppendingLinkage()) {
+    AsmPrinter::emitGlobalVariable(GV);
     return;
   }
 
-  if ((MAI.isSDCC() || MAI.isZ88DK()) && GV->hasInitializer() &&
-      GV->getAlign() && *GV->getAlign() > 1)
-    OutContext.reportWarning(SMLoc(), "alignment of '" + GV->getName() +
-                                          "' is ignored in the " +
-                                          (MAI.isSDCC() ? "sdasz80" : "z88dk") +
-                                          " format");
-
-  if (MAI.isSDCC()) {
-    // BSS locals: sdasz80 doesn't support .local/.comm directives.
-    // Handle zero-initialized variables by emitting in _DATA with explicit
-    // zero bytes. (.ds in sdasz80 reserves space but does NOT zero-initialize.)
-    if (!GV->isConstant() && !GV->hasSection() && GV->hasLocalLinkage() &&
-        (!GV->hasInitializer() || GV->getInitializer()->isNullValue())) {
-      MCSymbol *GVSym = getSymbol(GV);
-      const DataLayout &DL = GV->getDataLayout();
-      uint64_t Size = DL.getTypeAllocSize(GV->getValueType());
-      if (Size == 0)
-        Size = 1;
-
-      OutStreamer->switchSection(OutContext.getELFSection(".data", 0, 0));
-      OutStreamer->emitLabel(GVSym);
-      for (uint64_t i = 0; i < Size; i++)
-        OutStreamer->emitInt8(0);
-      return;
-    }
-  }
-
-  if (MAI.isZ88DK()) {
-    // z80asm has no .local/.comm, so define such globals in the BSS section.
-    if (GV->hasLocalLinkage() || GV->hasCommonLinkage()) {
-      const TargetLoweringObjectFile &TLOF = getObjFileLowering();
-      SectionKind Kind = TargetLoweringObjectFile::getKindForGlobal(GV, TM);
-      if (Kind.isCommon() ||
-          (Kind.isBSSLocal() &&
-           TLOF.SectionForGlobal(GV, Kind, TM) == TLOF.getBSSSection())) {
-        MCSymbol *GVSym = getSymbol(GV);
-        OutStreamer->switchSection(TLOF.getBSSSection());
-        if (!GV->hasLocalLinkage())
-          OutStreamer->emitSymbolAttribute(GVSym, MCSA_Global);
-        OutStreamer->emitLabel(GVSym);
-        OutStreamer->emitZeros(
-            std::max<uint64_t>(GV->getGlobalSize(GV->getDataLayout()), 1));
-        return;
-      }
-    }
-  }
-
-  // Default handling for other globals
-  AsmPrinter::emitGlobalVariable(GV);
-}
-
-void Z80AsmPrinter::emitJumpTableInfo() {
-  const DataLayout &DL = MF->getDataLayout();
-  const MachineJumpTableInfo *MJTI = MF->getJumpTableInfo();
-  if (!MJTI)
-    return;
-  assert(MJTI->getEntryKind() == MachineJumpTableInfo::EK_BlockAddress);
-  const std::vector<MachineJumpTableEntry> &JT = MJTI->getJumpTables();
-  if (JT.empty())
-    return;
-
-  // Pick the directive to use to print the jump table entries, and switch to
-  // the appropriate section.
-  const Function &F = MF->getFunction();
   const TargetLoweringObjectFile &TLOF = getObjFileLowering();
-  bool JTInDiffSection = !TLOF.shouldPutJumpTableInFunctionSection(
-      /*UsesLabelDifference*/ false, F);
-  if (JTInDiffSection) {
-    // Drop it in the readonly section.
-    MCSection *ReadOnlySection = TLOF.getSectionForJumpTable(F, TM);
-    OutStreamer->switchSection(ReadOnlySection);
+  SectionKind Kind = TargetLoweringObjectFile::getKindForGlobal(GV, TM);
+  MCSection *Section = Kind.isCommon() ? TLOF.getBSSSection()
+                                       : TLOF.SectionForGlobal(GV, Kind, TM);
+  StringRef Name = Section->getName();
+  bool IsDataOrBSS = Name == ".data" || Name.starts_with(".data.") ||
+                     Name == ".bss" || Name.starts_with(".bss.");
+
+  // SDCC's crt0 only initializes _DATA and _INITIALIZED.
+  bool UsesCrt0 =
+      MAI.isSDCC() && TM.getTargetTriple().getEnvironment() == Triple::SDCC &&
+      IsDataOrBSS && !GV->isConstant() && GV->getAddressSpace() == 0;
+  // sdasz80 and z80asm have no .local/.comm.
+  bool UsesComm =
+      Kind.isCommon() || (Kind.isBSSLocal() && Section == TLOF.getBSSSection());
+  if (!UsesCrt0 && !UsesComm) {
+    AsmPrinter::emitGlobalVariable(GV);
+    return;
   }
 
-  emitAlignment(Align(MJTI->getEntryAlignment(DL)));
+  bool NeedsInitializer = UsesCrt0 && !GV->getInitializer()->isNullValue();
+  if (UsesCrt0)
+    Section = OutContext.getELFSection(
+        NeedsInitializer ? "_INITIALIZED" : "_DATA", ELF::SHT_NOBITS,
+        ELF::SHF_ALLOC | ELF::SHF_WRITE);
 
-  // Jump tables in code sections are marked with a data_region directive
-  // where that's supported.
-  if (!JTInDiffSection)
-    OutStreamer->emitDataRegion(MCDR_DataRegionJT32);
+  const DataLayout &DL = GV->getDataLayout();
+  MCSymbol *GVSym = getSymbol(GV);
+  OutStreamer->switchSection(Section);
+  emitLinkage(GV, GVSym);
+  OutStreamer->emitLabel(GVSym);
+  OutStreamer->emitZeros(GV->getGlobalSize(DL));
 
-  for (const auto &JTI : enumerate(JT)) {
-    const std::vector<MachineBasicBlock *> &JTBBs = JTI.value().MBBs;
-
-    // If this jump table was deleted, ignore it.
-    if (JTBBs.empty())
-      continue;
-
-    MCSymbol *JTISymbol = GetJTISymbol(JTI.index());
-    OutStreamer->emitLabel(JTISymbol);
-
-    // Emit 16-bit addresses for Z80 jump tables
-    for (const MachineBasicBlock *JTBB : JTBBs) {
-      OutStreamer->emitValue(
-          MCSymbolRefExpr::create(JTBB->getSymbol(), OutContext), 2);
-    }
+  // crt0 copies _INITIALIZER to _INITIALIZED.
+  if (NeedsInitializer) {
+    OutStreamer->switchSection(OutContext.getELFSection(
+        "_INITIALIZER", ELF::SHT_PROGBITS, ELF::SHF_ALLOC));
+    emitGlobalConstant(DL, GV->getInitializer());
   }
-  if (!JTInDiffSection)
-    OutStreamer->emitDataRegion(MCDR_DataRegionEnd);
 }
 
 // z80asm needs every symbol defined elsewhere to be declared EXTERN.
@@ -416,23 +294,19 @@ void Z80AsmPrinter::emitEndOfAsmFile(Module &M) {
     if (F.isIntrinsic())
       Intrinsics.insert(getSymbol(&F));
 
-  // Section symbols are the only names that start with '.'.
-  SmallVector<const MCSymbol *, 16> Externs;
+  SmallVector<StringRef, 16> Externs;
   for (const auto &Entry : OutContext.getSymbols()) {
     const MCSymbol *Sym = Entry.getValue().Symbol;
+    // Only section symbols start with '.'.
     if (Sym && Sym->isUndefined() && !Sym->isTemporary() &&
         !Sym->getName().starts_with(".") && !Intrinsics.contains(Sym))
-      Externs.push_back(Sym);
+      Externs.push_back(Sym->getName());
   }
 
-  llvm::sort(Externs, [](const MCSymbol *L, const MCSymbol *R) {
-    return L->getName() < R->getName();
-  });
-  for (const MCSymbol *Sym : Externs)
-    OutStreamer->emitRawText("\tEXTERN\t" + Sym->getName());
+  llvm::sort(Externs);
+  for (StringRef Name : Externs)
+    OutStreamer->emitRawText("\tEXTERN\t" + Name);
 }
-
-} // namespace
 
 PreservedAnalyses Z80AsmPrinterBeginPass::run(Module &M,
                                               ModuleAnalysisManager &MAM) {
@@ -462,6 +336,7 @@ PreservedAnalyses Z80AsmPrinterEndPass::run(Module &M,
 }
 
 // Force static initialization.
+// NOLINTNEXTLINE(readability-identifier-naming)
 extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeZ80AsmPrinter() {
   RegisterAsmPrinter<Z80AsmPrinter> X(getTheZ80Target());
   RegisterAsmPrinter<Z80AsmPrinter> Y(getTheSM83Target());

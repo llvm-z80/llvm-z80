@@ -24,3 +24,15 @@ define void @aggregate_indirect(ptr %p) {
   call void asm "", "=*r"(ptr elementtype({ float, float }) %p)
   ret void
 }
+
+; CHECK: error: invalid operand in inline asm: '; ${0:q}'
+define void @unknown_modifier(i16 %v) {
+  call void asm sideeffect "; ${0:q}", "r"(i16 %v)
+  ret void
+}
+
+; CHECK: error: invalid operand in inline asm: '; ${0:c}'
+define void @constant_modifier_on_register(i16 %v) {
+  call void asm sideeffect "; ${0:c}", "r"(i16 %v)
+  ret void
+}

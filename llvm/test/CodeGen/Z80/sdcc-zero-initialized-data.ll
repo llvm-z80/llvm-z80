@@ -21,3 +21,10 @@
 ; SDCC-NEXT: _internal_buf:
 ; SDCC-NEXT: .ds 128
 ; SDCC-NOT:  .db
+
+; Common zero array
+@common_buf = common global [64 x i16] zeroinitializer, align 1
+
+; SDCC:      .globl _common_buf
+; SDCC-NEXT: _common_buf:
+; SDCC-NEXT: .ds 128

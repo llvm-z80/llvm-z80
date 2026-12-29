@@ -25,6 +25,7 @@
 
 ;--- invalid.ll
 define void @file_quote() !dbg !10 {
+  call void @file_quote(), !dbg !26
   ret void, !dbg !20
 }
 define void @file_lf() !dbg !11 {
@@ -64,6 +65,7 @@ define void @function_cr() !dbg !15 {
 !23 = !DILocation(line: 2, scope: !13)
 !24 = !DILocation(line: 2, scope: !14)
 !25 = !DILocation(line: 2, scope: !15)
+!26 = !DILocation(line: 1, scope: !10)
 
 ;--- valid.ll
 define void @example() !dbg !3 {

@@ -1,6 +1,5 @@
 ; Test that C_LINE directives are emitted in z80asm format when debug info is present.
 ; RUN: llc -verify-machineinstrs -mtriple=z80 -z80-asm-format=z88dk -O1 < %s | FileCheck %s
-; RUN: llc -verify-machineinstrs -mtriple=z80 -z80-asm-format=z88dk -O1 < %s | FileCheck %s --check-prefix=NODUP
 ; RUN: llc -verify-machineinstrs -mtriple=z80 -O1 < %s | FileCheck %s --check-prefix=ELF
 
 ; The add instruction is the first real instruction (line 3); dbg.value at
@@ -12,8 +11,14 @@
 ; CHECK-NEXT: C_LINE 4, "test.c::add"
 ; CHECK-NEXT: ret
 
-; C_LINE must not be emitted twice for the same location.
-; NODUP-NOT: C_LINE 3{{.*}}C_LINE 3
+; CHECK-LABEL: _blocks:
+; CHECK:      C_LINE 11, "test.c::blocks"
+; CHECK:      push hl
+; CHECK:      C_LINE 12, "test.c::blocks"
+; CHECK-NEXT: add hl,de
+; CHECK-NEXT: add hl,bc
+; CHECK-NEXT: ex de,hl
+; CHECK-NEXT: C_LINE 13, "test.c::blocks"
 
 ; ELF format must NOT emit C_LINE directives.
 ; ELF-NOT: C_LINE
@@ -24,6 +29,12 @@ entry:
   call void @llvm.dbg.value(metadata i16 %b, metadata !8, metadata !DIExpression()), !dbg !10
   %r = add i16 %a, %b, !dbg !11
   ret i16 %r, !dbg !12
+}
+
+define i16 @blocks(i16 %a, i16 %b, i16 %c) !dbg !15 {
+  %r = add i16 %a, %b, !dbg !17
+  %s = add i16 %r, %c, !dbg !18
+  ret i16 %s, !dbg !19
 }
 
 declare void @llvm.dbg.value(metadata, metadata, metadata)
@@ -46,3 +57,8 @@ declare void @llvm.dbg.value(metadata, metadata, metadata)
 !12 = !DILocation(line: 4, column: 1, scope: !3)
 !13 = !{i32 2, !"Debug Info Version", i32 3}
 !14 = !DIBasicType(name: "int", size: 16, encoding: DW_ATE_signed)
+!15 = distinct !DISubprogram(name: "blocks", scope: !1, file: !1, line: 10, scopeLine: 11, type: !2, unit: !0)
+!16 = distinct !DILexicalBlock(scope: !15, file: !1, line: 12, column: 3)
+!17 = !DILocation(line: 12, column: 1, scope: !15)
+!18 = !DILocation(line: 12, column: 5, scope: !16)
+!19 = !DILocation(line: 13, column: 1, scope: !15)

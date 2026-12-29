@@ -29,6 +29,24 @@ define void @ext_caller() {
 ; CHECK: call _ext$28fn$29
 ; ELF: call "_ext(fn)"
 
+; symbol operands of inline assembly
+declare void @"\01bios"()
+
+define void @asm_operands() {
+  call void asm sideeffect "call $0", "i"(ptr @caller)
+  call void asm sideeffect "call $0", "i"(ptr @"\01bios")
+  call void asm sideeffect "ld hl,$0", "i"(ptr @"a$28b")
+  ret void
+}
+; CHECK-LABEL: _asm_operands:
+; CHECK: call _caller
+; CHECK: call bios
+; CHECK: ld hl,#_a$2428b
+; ELF-LABEL: _asm_operands:
+; ELF: call _caller
+; ELF: call bios
+; ELF: ld hl,_a$28b
+
 ; a private global, whose L_ prefix comes from the Mangler
 @"p(x)" = private global i16 6
 ; CHECK: L_p$28x$29:

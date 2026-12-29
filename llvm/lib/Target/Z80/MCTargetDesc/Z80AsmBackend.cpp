@@ -235,16 +235,6 @@ void Z80AsmBackend::relaxInstruction(MCInst &Inst,
   Inst.setOpcode(NewOpcode);
 }
 
-void Z80AsmBackend::translateOpcodeToSubtarget(MCInst &Inst,
-                                               const MCSubtargetInfo &STI) {
-  // No subtarget-specific opcode translation needed for Z80
-}
-
-void Z80AsmBackend::relaxForImmediate(MCInst &Inst,
-                                      const MCSubtargetInfo &STI) {
-  // No immediate relaxation needed for Z80
-}
-
 bool Z80AsmBackend::writeNopData(raw_ostream &OS, uint64_t Count,
                                  const MCSubtargetInfo *STI) const {
   // Z80 NOP is 0x00

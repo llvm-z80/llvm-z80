@@ -50,3 +50,31 @@ $c = comdat any
 
 ; SDCC:      _c:
 ; SDCC-NEXT: .ds 2
+
+; #pragma clang section keeps its sections.
+@pd = global i16 4, align 1 #0
+@pb = global i16 0, align 1 #0
+@pbl = internal global i16 0, align 1 #0
+@ro = global i16 5, align 1 #1
+
+; SDCC:      .area _PDATA
+; SDCC:      _pd:
+; SDCC-NEXT: .dw 4
+; SDCC:      .area _PBSS
+; SDCC:      _pb:
+; SDCC-NEXT: .dw 0
+; SDCC-NOT:  .area
+; SDCC:      _pbl:
+; SDCC-NEXT: .dw 0
+; SDCC:      .area _INITIALIZED
+; SDCC:      _ro:
+; SDCC-NEXT: .ds 2
+; SDCC:      .area _INITIALIZER
+; SDCC-NEXT: .dw 5
+
+define ptr @use() {
+  ret ptr @pbl
+}
+
+attributes #0 = { "data-section"="_PDATA" "bss-section"="_PBSS" }
+attributes #1 = { "rodata-section"="_PRO" }
