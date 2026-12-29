@@ -6,11 +6,15 @@
 ;===------------------------------------------------------------------------===;
 ;@ _Float16 __floatsihf(int32_t a)
 ;@     ensures
-;@         result == (_Float16)a;
+;@         same(result, (_Float16)a);
+;@     tests
+;@         prove unroll 7;
 ;@
 ;@ _Float16 __floatunsihf(uint32_t a)
 ;@     ensures
-;@         result == (_Float16)a;
+;@         same(result, (_Float16)a);
+;@     tests
+;@         prove unroll 7;
 ;===------------------------------------------------------------------------===;
 
 ___floatunsihf:
