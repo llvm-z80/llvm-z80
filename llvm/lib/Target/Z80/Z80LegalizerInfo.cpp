@@ -267,6 +267,10 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
   // G_PTR_ADD
   getActionDefinitionsBuilder(G_PTR_ADD).legalFor({{P0, S16}});
 
+  // G_PTRMASK
+  // TODO: Replace with the generic `lower` once it is available upstream.
+  getActionDefinitionsBuilder(G_PTRMASK).customFor({{P0, S16}});
+
   // G_INTTOPTR
   getActionDefinitionsBuilder(G_INTTOPTR)
       .legalFor({{P0, S16}})
@@ -726,6 +730,15 @@ bool Z80LegalizerInfo::legalizeCustom(LegalizerHelper &Helper, MachineInstr &MI,
   MachineRegisterInfo &MRI = *MIRBuilder.getMRI();
 
   switch (MI.getOpcode()) {
+  case TargetOpcode::G_PTRMASK: {
+    // ptrmask p, m -> inttoptr (and (ptrtoint p), m)
+    auto [Dst, Src, Mask] = MI.getFirst3Regs();
+    auto Int = MIRBuilder.buildPtrToInt(S16, Src);
+    MIRBuilder.buildIntToPtr(Dst, MIRBuilder.buildAnd(S16, Int, Mask));
+    MI.eraseFromParent();
+    return true;
+  }
+
   case TargetOpcode::G_MUL: {
     // mul (zext a), (zext b) -> __umulhisi3 a, b
     // mul (sext a), (sext b) -> __mulhisi3 a, b
