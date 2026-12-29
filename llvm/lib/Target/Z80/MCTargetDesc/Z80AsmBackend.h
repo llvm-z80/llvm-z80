@@ -67,17 +67,6 @@ public:
   void relaxInstruction(MCInst &Inst,
                         const MCSubtargetInfo &STI) const override;
 
-  /// If the provided subtarget uses a custom set of machine instructions,
-  /// translate the provided Z80 machine instruction to the subtarget's.
-  static void translateOpcodeToSubtarget(MCInst &Inst,
-                                         const MCSubtargetInfo &STI);
-
-  /// If the provided instruction contains an out-of-range immediate in a
-  /// relaxable opcode, perform the relaxation now. Z80AsmPrinter calls this at
-  /// the end of lowering so it does not have to deal with the relaxation
-  /// itself.
-  static void relaxForImmediate(MCInst &Inst, const MCSubtargetInfo &STI);
-
   /// Write an (optimal) nop sequence of Count bytes to the given output. If the
   /// target cannot generate such a sequence, it should return an error.
   ///

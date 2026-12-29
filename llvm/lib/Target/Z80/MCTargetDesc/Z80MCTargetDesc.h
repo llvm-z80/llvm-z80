@@ -63,6 +63,7 @@ enum OperandType : unsigned {
 #include "Z80GenRegisterInfo.inc"
 
 #define GET_INSTRINFO_ENUM
+#define GET_INSTRINFO_MC_HELPER_DECLS
 #include "Z80GenInstrInfo.inc"
 
 #define GET_SUBTARGETINFO_ENUM
