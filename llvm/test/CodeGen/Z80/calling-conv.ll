@@ -59,6 +59,15 @@ define i16 @stack_arg(i16 %a, i16 %b, i16 %c, i16 %d) {
   ret i16 %d
 }
 
+; Test: every argument after a struct comes from the stack
+define i8 @after_struct(i8 %a, ptr byval([4 x i8]) %s, i8 %b) {
+; CHECK-LABEL: _after_struct:
+; CHECK:       ld hl,#6
+; CHECK-NEXT:  add hl,sp
+; CHECK-NEXT:  ld a,(hl)
+  ret i8 %b
+}
+
 ; Test: function call
 declare void @external_func(i16)
 

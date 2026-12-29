@@ -1,22 +1,20 @@
-//===-- Z80ISelLowering.h - Z80 DAG Lowering Interface ----------*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of LLVM-Z80, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file defines the interfaces that Z80 uses to lower LLVM code into a
-// selection DAG.
-//
+///
+/// \file
+/// This file declares the Z80 specific subclass of TargetLowering.
+///
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_LIB_TARGET_Z80_Z80ISELLOWERING_H
 #define LLVM_LIB_TARGET_Z80_Z80ISELLOWERING_H
 
 #include "llvm/CodeGen/TargetLowering.h"
-
-#include "llvm/Target/TargetMachine.h"
 
 namespace llvm {
 
@@ -41,25 +39,14 @@ public:
     return FPImmAction::Bitcast;
   }
 
-  // While integer division isn't "cheap", long division is not all that much
-  // slower than long multiplication, and the division->multiplication
-  // optimization this disables performs multiplciation at double the width,
-  // which is extraordinarily more expensive.
+  // A division helper is smaller and usually faster than a double-width
+  // multiply.
   bool isIntDivCheap(EVT VT, AttributeList Attr) const override { return true; }
 
-  /// The name of the libcall \p LC, for a call the backend builds itself.
-  /// \p What names it in the error raised when the runtime lacks one.
-  const char *getRequiredLibcallName(RTLIB::Libcall LC,
-                                     const Twine &What) const;
-
-  bool areJTsAllowed(const Function *Fn) const override {
-    return !Fn->getFnAttribute("no-jump-tables").getValueAsBool();
+  bool mayBeEmittedAsTailCall(const CallInst *CI) const override {
+    return CI->isTailCall();
   }
 
-  bool mayBeEmittedAsTailCall(const CallInst *CI) const override;
-
-  /// The wide compares this target legalizes to produce a zero-or-one
-  /// boolean, which nothing else can know about a target opcode.
   void computeKnownBitsForTargetInstr(GISelValueTracking &Analysis, Register R,
                                       KnownBits &Known,
                                       const APInt &DemandedElts,
@@ -67,16 +54,6 @@ public:
                                       unsigned Depth = 0) const override;
 
   ConstraintType getConstraintType(StringRef Constraint) const override;
-
-  MVT getRegisterTypeForCallingConv(LLVMContext &Context, CallingConv::ID CC,
-                                    EVT VT) const override;
-
-  void HandleByVal(CCState *State, unsigned &Size,
-                   Align Alignment) const override;
-
-  unsigned getNumRegistersForCallingConv(LLVMContext &Context,
-                                         CallingConv::ID CC,
-                                         EVT VT) const override;
 
   std::pair<unsigned, const TargetRegisterClass *>
   getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
@@ -87,7 +64,6 @@ public:
                              Instruction *I = nullptr) const override;
 
   bool isTruncateFree(Type *FromTy, Type *ToTy) const override;
-  bool isTruncateFree(LLT FromTy, LLT ToTy, LLVMContext &Ctx) const override;
 
   LLT getOptimalMemOpLLT(const MemOp &Op,
                          const AttributeList &FuncAttributes) const override {

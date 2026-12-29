@@ -17,6 +17,7 @@
 //   (i16, i16) -> DE, BC
 //   (i32)      -> DE:BC
 def CC_SM83_SDCCCall1 : CallingConv<[
+  CCIfByVal<CCCustom<"CC_Z80_BlockRegs">>,
   CCIfByVal<CCPassByVal<0, 1>>,
 
   CCIfType<[i8], CCAssignToRegWithShadow<[A, E], [BC, BC]>>,

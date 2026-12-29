@@ -39,6 +39,7 @@
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/TypeSize.h"
+#include "llvm/Target/TargetMachine.h"
 #include <cstdint>
 #include <optional>
 #include <utility>

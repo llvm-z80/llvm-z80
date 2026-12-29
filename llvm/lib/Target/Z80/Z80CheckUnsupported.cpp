@@ -42,7 +42,7 @@ static cl::opt<unsigned> WarnStackAlignPadding(
 // in a register.
 static bool hasRegisterAlternative(const InlineAsm::ConstraintInfo &C) {
   for (const std::string &Code : C.Codes)
-    if (Code == "r" || Code == "R" || Code == "X" || Code[0] == '{' ||
+    if (Code == "r" || Code == "X" || Code[0] == '{' ||
         (Code.size() == 1 && StringRef("abcdehl").contains(Code[0])))
       return true;
   return false;

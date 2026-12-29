@@ -32,6 +32,7 @@ def CC_Z80_SmallC : CallingConv<[
 //   (i16, i16) -> HL, DE
 //   (i32)      -> HL:DE
 def CC_Z80_SDCCCall1 : CallingConv<[
+  CCIfByVal<CCCustom<"CC_Z80_BlockRegs">>,
   CCIfByVal<CCPassByVal<0, 1>>,
 
   // Registers for the first two arguments.
