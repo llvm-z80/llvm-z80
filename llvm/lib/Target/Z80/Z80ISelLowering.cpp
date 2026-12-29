@@ -148,8 +148,6 @@ Z80TargetLowering::getConstraintType(StringRef Constraint) const {
     case 'h': // H register
     case 'l': // L register
       return C_Register;
-    case 'R':
-      return C_RegisterClass;
     }
   }
   return TargetLowering::getConstraintType(Constraint);
@@ -159,34 +157,44 @@ std::pair<unsigned, const TargetRegisterClass *>
 Z80TargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
                                                 StringRef Constraint,
                                                 MVT VT) const {
+  std::pair<unsigned, const TargetRegisterClass *> R =
+      TargetLowering::getRegForInlineAsmConstraint(TRI, Constraint, VT);
   if (Constraint.size() == 1) {
     switch (Constraint[0]) {
     default:
       break;
     case 'r':
-      if (VT == MVT::i16)
-        return std::make_pair(0U, &Z80::GR16RegClass);
-      return std::make_pair(0U, &Z80::GR8RegClass);
-    case 'R':
-      return std::make_pair(0U, &Z80::GR8RegClass);
+      R = {0U, VT == MVT::i16 ? &Z80::GR16RegClass : &Z80::GR8RegClass};
+      break;
     case 'a':
-      return std::make_pair(Z80::A, &Z80::GR8RegClass);
+      R = {Z80::A, &Z80::GR8RegClass};
+      break;
     case 'b':
-      return std::make_pair(Z80::B, &Z80::GR8RegClass);
+      R = {Z80::B, &Z80::GR8RegClass};
+      break;
     case 'c':
-      return std::make_pair(Z80::C, &Z80::GR8RegClass);
+      R = {Z80::C, &Z80::GR8RegClass};
+      break;
     case 'd':
-      return std::make_pair(Z80::D, &Z80::GR8RegClass);
+      R = {Z80::D, &Z80::GR8RegClass};
+      break;
     case 'e':
-      return std::make_pair(Z80::E, &Z80::GR8RegClass);
+      R = {Z80::E, &Z80::GR8RegClass};
+      break;
     case 'h':
-      return std::make_pair(Z80::H, &Z80::GR8RegClass);
+      R = {Z80::H, &Z80::GR8RegClass};
+      break;
     case 'l':
-      return std::make_pair(Z80::L, &Z80::GR8RegClass);
+      R = {Z80::L, &Z80::GR8RegClass};
+      break;
     }
   }
 
-  return TargetLowering::getRegForInlineAsmConstraint(TRI, Constraint, VT);
+  // Reject a register too small for the value.
+  if (R.second && VT != MVT::Other &&
+      TRI->getRegSizeInBits(*R.second) < VT.getSizeInBits())
+    return {0U, nullptr};
+  return R;
 }
 
 bool Z80TargetLowering::isLegalAddressingMode(const DataLayout &DL,

@@ -85,7 +85,6 @@ bool Z80TargetInfo::validateAsmConstraint(
   case 'h':
   case 'l': // Individual 8-bit registers
   case 'r': // Any register (8/16-bit)
-  case 'R': // 8-bit register class
     Info.setAllowsRegister();
     return true;
   }

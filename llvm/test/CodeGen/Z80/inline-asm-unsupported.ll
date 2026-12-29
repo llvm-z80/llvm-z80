@@ -25,6 +25,32 @@ define void @aggregate_indirect(ptr %p) {
   ret void
 }
 
+; A 16-bit value does not fit an 8-bit register constraint.
+
+; CHECK: error: could not allocate input reg for constraint 'a'
+define void @i16_input_in_a(i16 %v) {
+  call void asm sideeffect "", "a"(i16 %v)
+  ret void
+}
+
+; CHECK: error: could not allocate input reg for constraint '{a}'
+define void @i16_input_in_named_reg(i16 %v) {
+  call void asm sideeffect "", "{a}"(i16 %v)
+  ret void
+}
+
+; CHECK: error: could not allocate output register for constraint 'a'
+define i16 @i16_output_in_a() {
+  %r = call i16 asm "", "=a"()
+  ret i16 %r
+}
+
+; CHECK: error: could not allocate output register for constraint 'a'
+define i16 @i16_tied_in_a(i16 %v) {
+  %r = call i16 asm "", "=a,0"(i16 %v)
+  ret i16 %r
+}
+
 ; CHECK: error: invalid operand in inline asm: '; ${0:q}'
 define void @unknown_modifier(i16 %v) {
   call void asm sideeffect "; ${0:q}", "r"(i16 %v)
