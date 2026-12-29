@@ -41,10 +41,9 @@ ___z80_memmove_back:
     dec     hl              ; HL = dst + n - 1
     pop     de              ; DE = src + n - 1
     ; Count C down to zero B times, with B one higher when C starts nonzero.
-    inc     c
-    dec     c
-    jr      z, ___z80_memmove_back_loop
     inc     b
+    dec     bc
+    inc     c
 ___z80_memmove_back_loop:
     ld      a, (de)
     dec     de
