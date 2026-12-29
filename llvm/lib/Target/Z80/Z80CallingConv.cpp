@@ -65,6 +65,15 @@ static bool CC_Z80_Assign_DEBC(unsigned &ValNo, MVT &ValVT, MVT &LocVT,
   return assignRegPair(Z80::DE, Z80::BC, ValNo, ValVT, LocInfo, State);
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming)
+static bool CC_Z80_BlockRegs(unsigned &ValNo, MVT &ValVT, MVT &LocVT,
+                             CCValAssign::LocInfo &LocInfo,
+                             ISD::ArgFlagsTy &ArgFlags, CCState &State) {
+  for (MCPhysReg Reg : {Z80::A, Z80::B, Z80::C, Z80::D, Z80::E, Z80::H, Z80::L})
+    State.AllocateReg(Reg);
+  return false;
+}
+
 #define GET_CALLING_CONV_IMPL
 #include "Z80GenCallingConv.inc"
 

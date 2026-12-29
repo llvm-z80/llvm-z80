@@ -1656,9 +1656,8 @@ bool Z80InstrInfo::expandPostRAPseudoImpl(MachineInstr &MI) const {
     const auto &TLI =
         *MBB.getParent()->getSubtarget<Z80Subtarget>().getTargetLowering();
     bool IsIY = MI.getOpcode() == Z80::CALL_IY;
-    const char *Name = TLI.getRequiredLibcallName(
-        IsIY ? RTLIB::Z80_CALL_IY : RTLIB::Z80_CALL_HL,
-        IsIY ? "the IY call trampoline" : "the HL call trampoline");
+    const char *Name =
+        TLI.getLibcallName(IsIY ? RTLIB::Z80_CALL_IY : RTLIB::Z80_CALL_HL);
     auto NewMI =
         BuildMI(MBB, MI, DL, get(Z80::CALL_nn)).addExternalSymbol(Name);
     // Move the pseudo's operands over to the CALL_nn.

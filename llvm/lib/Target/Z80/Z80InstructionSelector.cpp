@@ -2455,9 +2455,8 @@ bool Z80InstructionSelector::select(MachineInstr &MI) {
       return false;
 
     bool IsSigned = MI.getOpcode() == TargetOpcode::G_SDIVREM;
-    const char *FuncName = STI.getTargetLowering()->getRequiredLibcallName(
-        IsSigned ? RTLIB::SDIVREM_I16 : RTLIB::UDIVREM_I16,
-        IsSigned ? "16-bit signed divmod" : "16-bit unsigned divmod");
+    const char *FuncName = STI.getTargetLowering()->getLibcallName(
+        IsSigned ? RTLIB::SDIVREM_I16 : RTLIB::UDIVREM_I16);
 
     if (STI.isSM83()) {
       // SM83: DE=dividend, BC=divisor → BC=quot, HL=rem
