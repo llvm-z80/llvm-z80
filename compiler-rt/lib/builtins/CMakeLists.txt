@@ -1078,6 +1078,7 @@ set(m68k_SOURCES ${GENERIC_SOURCES})
 
 # Z80 arch
 set(z80_SOURCES
+  z80/z80/addhf3.S
   z80/z80/addsf3.S
   z80/z80/bcmp.S
   z80/z80/bzero.S
