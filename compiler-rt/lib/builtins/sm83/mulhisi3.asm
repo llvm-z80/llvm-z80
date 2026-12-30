@@ -12,24 +12,45 @@ ___mulhisi3:
     bit     7, d
     jr      nz, ___mulhisi3_a_neg
     bit     7, b
-    jp      z, ___umulhisi3     ; a, b >= 0: no correction
-    ld      h, d                ; b < 0 <= a: HL = a
-    ld      l, e
-    jr      ___mulhisi3_fix
-___mulhisi3_a_neg:
-    ld      l, c                ; a < 0: HL = b
-    ld      h, b
-    bit     7, b
-    jr      z, ___mulhisi3_fix
-    add     hl, de              ; b < 0: HL += a
-___mulhisi3_fix:
-    push    hl
-    call    ___umulhisi3        ; DE:BC = a * b, unsigned
-    pop     hl
-    ld      a, e                ; high half -= HL
-    sub     l
+    jp      z, ___umulhisi3     ; neither negative
+    ; b = -b
+    xor     a
+    sub     c
+    ld      c, a
+    sbc     a, a
+    sub     b
+    ld      b, a
+___mulhisi3_negate:
+    call    ___umulhisi3
+    ; DE:BC = -DE:BC
+    xor     a
+    sub     c
+    ld      c, a
+    ld      a, #0
+    sbc     a, b
+    ld      b, a
+    ld      a, #0
+    sbc     a, e
     ld      e, a
-    ld      a, d
-    sbc     a, h
+    ld      a, #0
+    sbc     a, d
     ld      d, a
     ret
+___mulhisi3_a_neg:
+    ; a = -a
+    xor     a
+    sub     e
+    ld      e, a
+    sbc     a, a
+    sub     d
+    ld      d, a
+    bit     7, b
+    jr      z, ___mulhisi3_negate
+    ; b = -b
+    xor     a
+    sub     c
+    ld      c, a
+    sbc     a, a
+    sub     b
+    ld      b, a
+    jp      ___umulhisi3        ; both negative: positive result

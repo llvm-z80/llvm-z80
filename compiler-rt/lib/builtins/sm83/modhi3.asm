@@ -1,31 +1,42 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___modhi3
-
+    .area   _CODE
+    .globl  ___modhi3
 ;===------------------------------------------------------------------------===;
-; ___modhi3 - 16-bit signed modulo
-;
-; Input:  DE = dividend, BC = divisor
-; Output: BC = remainder (same sign as dividend, C99)
+;@ int16_t __modhi3(int16_t a, int16_t b)
+;@     requires
+;@         b != 0;
+;@         !(a == INT16_MIN && b == -1);
+;@     ensures
+;@         result == a % b;
+;@     tests
+;@         exhaustive;
 ;===------------------------------------------------------------------------===;
-
 ___modhi3:
-	ld	a, d		; save dividend sign
-	push	af
-	; Make dividend positive
-	bit	7, d
-	jr	z, ___modhi3_pos_dividend
-	call	__neg_de
-___modhi3_pos_dividend:
-	; Make divisor positive
-	bit	7, b
-	jr	z, ___modhi3_pos_divisor
-	call	__neg_bc
-___modhi3_pos_divisor:
-	call	___udivhi3	; BC = quotient, HL = remainder
-	ld	c, l		; BC = |remainder|
-	ld	b, h
-	pop	af
-	bit	7, a
-	ret	z		; dividend was positive
-	jp	__neg_bc		; negate and return (tail call)
+    ; Make divisor positive: its sign does not affect the result
+    bit     7, b
+    jr      z, ___modhi3_b_pos
+    xor     a
+    sub     c
+    ld      c, a
+    sbc     a, a
+    sub     b
+    ld      b, a
+___modhi3_b_pos:
+    bit     7, d
+    jp      z, ___umodhi3       ; dividend not negative
+    ; Make dividend positive
+    xor     a
+    sub     e
+    ld      e, a
+    sbc     a, a
+    sub     d
+    ld      d, a
+    call    ___udivmodhi4       ; DE = |remainder|
+    ; BC = -DE
+    xor     a
+    sub     e
+    ld      c, a
+    sbc     a, a
+    sub     d
+    ld      b, a
+    ret

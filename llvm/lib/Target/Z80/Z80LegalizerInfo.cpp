@@ -364,12 +364,11 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
       .clampScalar(0, S8, S128);
 
   // G_UDIVREM, G_SDIVREM
-  // i16:   legal (__(u)divmodhi4 in the instruction selector)
+  // i16:   custom (__(u)divmodhi4, both results in registers)
   // i32:   custom (__(u)divmodsi4, remainder through a pointer)
   // other: lower (separate division and remainder)
   getActionDefinitionsBuilder({G_UDIVREM, G_SDIVREM})
-      .legalFor({S16})
-      .customFor({S32})
+      .customFor({S16, S32})
       .lower();
 
   // G_SMULFIX, G_UMULFIX, G_SMULFIXSAT, G_UMULFIXSAT
@@ -817,10 +816,22 @@ bool Z80LegalizerInfo::legalizeCustom(LegalizerHelper &Helper, MachineInstr &MI,
 
   case TargetOpcode::G_UDIVREM:
   case TargetOpcode::G_SDIVREM: {
+    // sdivrem a, b -> q, r = __divmodhi4 a, b (__udivmodhi4 for udivrem)
     // sdivrem a, b -> q = __divmodsi4 a, b, &r (__udivmodsi4 for udivrem)
     auto [Quot, Rem, LHS, RHS] = MI.getFirst4Regs();
     bool IsSigned = MI.getOpcode() == TargetOpcode::G_SDIVREM;
     LLVMContext &Ctx = MIRBuilder.getMF().getFunction().getContext();
+    if (MRI.getType(Quot) == S16) {
+      Type *I16Ty = Type::getInt16Ty(Ctx);
+      if (Helper.createLibcall(IsSigned ? RTLIB::SDIVREM_I16
+                                        : RTLIB::UDIVREM_I16,
+                               {{Quot, Rem}, StructType::get(I16Ty, I16Ty), 0},
+                               {{LHS, I16Ty, 0}, {RHS, I16Ty, 1}}, LocObserver,
+                               &MI) != LegalizerHelper::Legalized)
+        return false;
+      MI.eraseFromParent();
+      return true;
+    }
     Type *I32Ty = Type::getInt32Ty(Ctx);
     MachinePointerInfo PtrInfo;
     auto Slot =

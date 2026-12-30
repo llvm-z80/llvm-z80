@@ -15,6 +15,14 @@ define void @sdivrem(i16 %a, i16 %b) {
 ; Z80-NEXT:    ld (_r),hl
 ; SM83-LABEL: _sdivrem:
 ; SM83:        call ___divmodhi4
+; SM83-NEXT:   ld hl,#_q
+; SM83-NEXT:   ld a,c
+; SM83-NEXT:   ld (hl+),a
+; SM83-NEXT:   ld (hl),b
+; SM83-NEXT:   ld hl,#_r
+; SM83-NEXT:   ld a,e
+; SM83-NEXT:   ld (hl+),a
+; SM83-NEXT:   ld (hl),d
   %d = sdiv i16 %a, %b
   %m = srem i16 %a, %b
   store i16 %d, ptr @q
@@ -29,6 +37,14 @@ define void @udivrem(i16 %a, i16 %b) {
 ; Z80-NEXT:    ld (_r),hl
 ; SM83-LABEL: _udivrem:
 ; SM83:        call ___udivmodhi4
+; SM83-NEXT:   ld hl,#_q
+; SM83-NEXT:   ld a,c
+; SM83-NEXT:   ld (hl+),a
+; SM83-NEXT:   ld (hl),b
+; SM83-NEXT:   ld hl,#_r
+; SM83-NEXT:   ld a,e
+; SM83-NEXT:   ld (hl+),a
+; SM83-NEXT:   ld (hl),d
   %d = udiv i16 %a, %b
   %m = urem i16 %a, %b
   store i16 %d, ptr @q
