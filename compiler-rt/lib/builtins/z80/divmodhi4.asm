@@ -1,59 +1,53 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___divmodhi4
-
+    .area   _CODE
+    .globl  ___divmodhi4
 ;===------------------------------------------------------------------------===;
-; ___divmodhi4 - 16-bit signed division with remainder
-;
-; Input:  HL = dividend, DE = divisor
-; Output: DE = quotient (truncated toward zero)
-;         HL = remainder (sign of the dividend)
-; Method: determine both signs, make operands positive, call ___udivmodhi4
-;
-; A quotient and a remainder of the same operands are fused into one call to
-; this routine.
+;@ int16_t __divmodhi4(int16_t a, int16_t b)
+;@     requires
+;@         b != 0;
+;@         !(a == INT16_MIN && b == -1);
+;@     ensures
+;@         result == a / b;
+;@         (int16_t)HL == a % b;
+;@     tests
+;@         exhaustive;
 ;===------------------------------------------------------------------------===;
 ___divmodhi4:
-	ld	a, h
-	xor	d		; bit 7 = quotient sign (1 if negative)
-	bit	7, h		; Z = dividend non-negative
-	push	af		; save both
-	jr	z, ___divmodhi4_pos_dividend
-	; Make dividend positive
-	xor	a
-	sub	l
-	ld	l, a
-	sbc	a, a
-	sub	h
-	ld	h, a
-___divmodhi4_pos_dividend:
-	; Make divisor positive
-	bit	7, d
-	jr	z, ___divmodhi4_pos_divisor
-	xor	a
-	sub	e
-	ld	e, a
-	sbc	a, a
-	sub	d
-	ld	d, a
-___divmodhi4_pos_divisor:
-	call	___udivmodhi4	; DE = |quotient|, HL = |remainder|
-	pop	af
-	jr	z, ___divmodhi4_rem_done
-	; Negate remainder, keeping the quotient sign in A
-	ld	b, h
-	ld	c, l
-	ld	hl, #0
-	or	a
-	sbc	hl, bc
-___divmodhi4_rem_done:
-	bit	7, a
-	ret	z		; positive quotient
-	; Negate quotient
-	xor	a
-	sub	e
-	ld	e, a
-	sbc	a, a
-	sub	d
-	ld	d, a
-	ret
+    bit     7, h
+    jr      z, ___divmodhi4_a_pos
+    ; Make dividend positive
+    xor     a
+    sub     l
+    ld      l, a
+    sbc     a, a
+    sub     h
+    ld      h, a
+    call    ___divmodhi4_a_pos
+    ; Negate remainder
+    xor     a
+    sub     l
+    ld      l, a
+    sbc     a, a
+    sub     h
+    ld      h, a
+    jr      ___divmodhi4_neg_quot
+___divmodhi4_a_pos:
+    bit     7, d
+    jp      z, ___udivmodhi4    ; neither negative
+    ; Make divisor positive
+    xor     a
+    sub     e
+    ld      e, a
+    sbc     a, a
+    sub     d
+    ld      d, a
+    call    ___udivmodhi4
+___divmodhi4_neg_quot:
+    ; Negate quotient
+    xor     a
+    sub     e
+    ld      e, a
+    sbc     a, a
+    sub     d
+    ld      d, a
+    ret

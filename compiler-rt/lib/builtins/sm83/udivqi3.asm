@@ -1,27 +1,90 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___udivqi3
-
+    .area   _CODE
+    .globl  ___udivqi3
 ;===------------------------------------------------------------------------===;
-; ___udivqi3 - 8-bit unsigned division (quotient) (SM83)
-;
-; Input:  A = dividend, E = divisor
-; Output: A = quotient
-; Clobbers: B, D, FLAGS
+;@ uint8_t __udivqi3(uint8_t a, uint8_t b)
+;@     requires
+;@         b != 0;
+;@     ensures
+;@         result == a / b;
+;@     tests
+;@         exhaustive;
 ;===------------------------------------------------------------------------===;
 ___udivqi3:
-	ld	d, a		; D = dividend
-	xor	a		; A = 0 (remainder)
-	ld	b, #8		; 8-bit counter
-___udivqi3_loop:
-	sla	d		; shift dividend MSB -> carry
-	rla			; remainder = remainder*2 + carry
-	cp	e		; compare remainder with divisor
-	jr	c, ___udivqi3_skip
-	sub	e		; remainder -= divisor
-	inc	d		; set quotient bit
-___udivqi3_skip:
-	dec	b
-	jr	nz, ___udivqi3_loop
-	ld	a, d		; A = quotient
-	ret
+    cp      e
+    jr      c, ___udivqi3_zero  ; a < b
+    ; H:L = a << 4, the state after four steps if no step subtracts
+    ld      d, a
+    swap    a
+    ld      h, a
+    and     #0xF0
+    ld      l, a
+    xor     h
+    ld      h, a
+    cp      e
+    jr      c, ___udivqi3_low4
+    ; H = remainder, L = dividend, then quotient
+    ld      h, #0
+    ld      l, d
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_0
+    ld      h, a
+    inc     l
+___udivqi3_0:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_1
+    ld      h, a
+    inc     l
+___udivqi3_1:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_2
+    ld      h, a
+    inc     l
+___udivqi3_2:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_3
+    ld      h, a
+    inc     l
+___udivqi3_3:
+___udivqi3_low4:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_4
+    ld      h, a
+    inc     l
+___udivqi3_4:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_5
+    ld      h, a
+    inc     l
+___udivqi3_5:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_6
+    ld      h, a
+    inc     l
+___udivqi3_6:
+    add     hl, hl
+    ld      a, h
+    sub     e
+    jr      c, ___udivqi3_7
+    ld      h, a
+    inc     l
+___udivqi3_7:
+    ld      a, l
+    ret
+___udivqi3_zero:
+    xor     a
+    ret
