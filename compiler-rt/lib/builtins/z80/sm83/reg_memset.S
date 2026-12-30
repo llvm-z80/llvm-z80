@@ -1,36 +1,33 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
-    .globl  ___z80_memcpy_builtin
+    .globl  ___reg_memset
 ;===------------------------------------------------------------------------===;
-;@ void __z80_memcpy_builtin(uint8_t *dst __reg(DE), const uint8_t *src __reg(BC), uint16_t n __reg(HL))
-;@     requires
-;@         dst + n <= src || src + n <= dst;
+;@ void __reg_memset(uint8_t *dst __reg(DE), uint16_t c __reg(BC), uint16_t n __reg(HL))
 ;@     modifies
 ;@         dst[0 .. n];
 ;@     ensures
-;@         forall(i, 0, n, dst[i] == old(src[i]));
+;@         forall(i, 0, n, dst[i] == (uint8_t)c);
 ;@     tests
 ;@         samples 1000000;
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
-___z80_memcpy_builtin:
+___reg_memset:
     ld      a, h
     or      l
     ret     z               ; n = 0
-    push    bc
+    ld      a, c            ; A = the fill byte, held for the whole loop
     ld      b, h
     ld      c, l            ; BC = n
-    pop     hl              ; HL = src, the pointer SM83 can step
+    ld      h, d
+    ld      l, e            ; HL = dst, the pointer SM83 can step
     ; Count C down to zero B times, with B one higher when C starts nonzero.
     inc     b
     dec     bc
     inc     c
-___z80_memcpy_loop:
-    ld      a, (hl+)
-    ld      (de), a
-    inc     de
+___reg_memset_loop:
+    ld      (hl+), a
     dec     c
-    jr      nz, ___z80_memcpy_loop
+    jr      nz, ___reg_memset_loop
     dec     b
-    jr      nz, ___z80_memcpy_loop
+    jr      nz, ___reg_memset_loop
     ret

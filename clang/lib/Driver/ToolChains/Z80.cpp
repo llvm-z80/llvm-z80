@@ -311,9 +311,7 @@ void z80::Linker::ConstructJob(Compilation &C, const JobAction &JA,
 
   // Auto-link runtime library archive if found.
   if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nodefaultlibs)) {
-    SmallString<256> RtLib(TC.getDriver().Dir);
-    llvm::sys::path::append(RtLib, "..", "lib", SubDir,
-                            IsSM83 ? "sm83_rt.a" : "z80_rt.a");
+    std::string RtLib = TC.getCompilerRT(Args, "builtins");
     if (llvm::sys::fs::exists(RtLib))
       CmdArgs.push_back(Args.MakeArgString(RtLib));
   }
@@ -334,6 +332,10 @@ Z80ToolChain::Z80ToolChain(const Driver &D, const llvm::Triple &Triple,
                            const ArgList &Args)
     : ToolChain(D, Triple, Args) {
   getProgramPaths().push_back(getDriver().Dir);
+  // Search lib/<arch> in the resource directory for the builtins library.
+  SmallString<256> LibDir(getDriver().ResourceDir);
+  llvm::sys::path::append(LibDir, "lib", Triple.getArchName());
+  getLibraryPaths().push_back(std::string(LibDir));
 }
 
 Tool *Z80ToolChain::buildAssembler() const {

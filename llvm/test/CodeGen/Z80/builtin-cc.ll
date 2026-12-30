@@ -6,7 +6,7 @@
 ; The register order follows __sdcccall(1)'s for the subtarget and then
 ; continues into the pair that convention does not reach, so it differs
 ; between the two targets and has to match the runtime assembly in
-; compiler-rt/lib/builtins/{z80,sm83}.  Globals are used for the pointers so
+; compiler-rt/lib/builtins/z80.  Globals are used for the pointers so
 ; that the register each one lands in is written out rather than inherited
 ; from the argument registers.
 
@@ -41,7 +41,7 @@ define void @g_memcpy(i16 %n) {
 ; SM83-NEXT:   ld h,d
 ; SM83-NEXT:   ld de,_dst
 ; SM83-NEXT:   ld bc,_src
-; SM83-NEXT:   call ___z80_memcpy_builtin
+; SM83-NEXT:   call ___reg_memcpy
   call void @llvm.memcpy.p0.p0.i16(ptr @dst, ptr @src, i16 %n, i1 false)
   ret void
 }
@@ -54,14 +54,14 @@ define void @g_memmove(i16 %n) {
 ; Z80-NEXT:    ld b,h
 ; Z80-NEXT:    ld hl,_dst
 ; Z80-NEXT:    ld de,_src
-; Z80-NEXT:    call ___z80_memmove_builtin
+; Z80-NEXT:    call ___reg_memmove
 ;
 ; SM83-LABEL: g_memmove:
 ; SM83:        ld l,e
 ; SM83-NEXT:   ld h,d
 ; SM83-NEXT:   ld de,_dst
 ; SM83-NEXT:   ld bc,_src
-; SM83-NEXT:   call ___z80_memmove_builtin
+; SM83-NEXT:   call ___reg_memmove
   call void @llvm.memmove.p0.p0.i16(ptr @dst, ptr @src, i16 %n, i1 false)
   ret void
 }
@@ -74,14 +74,14 @@ define void @g_memset(i16 %n) {
 ; Z80-NEXT:    ld b,h
 ; Z80-NEXT:    ld hl,_dst
 ; Z80-NEXT:    ld de,7
-; Z80-NEXT:    call ___z80_memset_builtin
+; Z80-NEXT:    call ___reg_memset
 ;
 ; SM83-LABEL: g_memset:
 ; SM83:        ld l,e
 ; SM83-NEXT:   ld h,d
 ; SM83-NEXT:   ld de,_dst
 ; SM83-NEXT:   ld bc,7
-; SM83-NEXT:   call ___z80_memset_builtin
+; SM83-NEXT:   call ___reg_memset
   call void @llvm.memset.p0.i16(ptr @dst, i8 7, i16 %n, i1 false)
   ret void
 }

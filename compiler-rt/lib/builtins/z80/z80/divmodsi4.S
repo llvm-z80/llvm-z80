@@ -8,7 +8,7 @@
 ; Input:  HLDE = dividend, stack = divisor, then a pointer to the remainder
 ; Output: HLDE = quotient, *pointer = remainder; the caller pops the arguments
 ;
-; Separate from divmodsi3.asm so that plain division does not link it.
+; Separate from divmodsi3.S so that plain division does not link it.
 ;===------------------------------------------------------------------------===;
 ___divmodsi4:
 	push	ix

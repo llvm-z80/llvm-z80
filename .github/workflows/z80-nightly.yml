@@ -106,12 +106,12 @@ jobs:
         run: |
           cmake --install build --prefix "$PKG" --strip
           for arch in z80 sm83; do
-            if [ ! -f "$PKG/lib/$arch/${arch}_rt.lib" ]; then
+            if [ ! -f "$PKG/lib/$arch/${arch}_sdcc_rt.lib" ]; then
               echo "::error::$PKG has no SDCC-format $arch runtime"
               exit 1
             fi
           done
-          printf 'int main(void) { return 0; }\n' > smoke.c
+          printf 'volatile int x = 6;\nint main(void) { return x / 7; }\n' > smoke.c
           for target in z80 sm83; do
             "$PKG/bin/clang" --target=$target -O1 smoke.c -o smoke-$target.elf
           done

@@ -12,3 +12,16 @@
 // RUN:   | FileCheck %s --check-prefix=SDCC
 // SDCC: "{{[^"]*}}sdldz80"
 // SDCC-SAME: "-b" "_CODE=0x100" "-m"
+
+// Every triple of a CPU links the same builtins library.
+// RUN: rm -rf %t.res && mkdir -p %t.res/lib/z80
+// RUN: touch %t.res/lib/z80/libclang_rt.builtins.a
+// RUN: %clang -### --target=z80 %s -resource-dir %t.res 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=BUILTINS
+// RUN: %clang -### --target=z80-unknown-none-elf %s -resource-dir %t.res 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=BUILTINS
+// BUILTINS: "{{[^"]*}}.res{{/|\\\\}}lib{{/|\\\\}}z80{{/|\\\\}}libclang_rt.builtins.a"
+
+// RUN: %clang -### --target=z80 %s -resource-dir %t.res -nodefaultlibs 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=NOBUILTINS
+// NOBUILTINS-NOT: libclang_rt.builtins

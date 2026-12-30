@@ -8,7 +8,7 @@
 ; Input:  DEBC = dividend, stack = divisor, then a pointer to the remainder
 ; Output: DEBC = quotient, *pointer = remainder
 ;
-; Separate from divmodsi3.asm so that plain division does not link it. Both
+; Separate from divmodsi3.S so that plain division does not link it. Both
 ; result signs ride in the core's sign slot.
 ;===------------------------------------------------------------------------===;
 ___divmodsi4:

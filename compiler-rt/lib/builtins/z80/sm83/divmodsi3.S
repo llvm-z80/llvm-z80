@@ -9,7 +9,7 @@
 	.globl __neg32_debc
 
 ;===------------------------------------------------------------------------===;
-; __neg32_debc - Negate DEBC (also used by divmodsi4.asm)
+; __neg32_debc - Negate DEBC (also used by divmodsi4.S)
 ;===------------------------------------------------------------------------===;
 __neg32_debc:
 	ld	a, c

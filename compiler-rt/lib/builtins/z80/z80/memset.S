@@ -15,6 +15,6 @@ _memset:
     pop     iy              ; IY = return address
     pop     bc              ; BC = n
     push    hl
-    call    ___z80_memset_builtin
+    call    ___reg_memset
     pop     de              ; DE = dst
     jp      (iy)

@@ -12,17 +12,17 @@ declare void @llvm.memset.p0.i16(ptr, i8, i16, i1)
 ; SM83-LABEL: _f:
 ; SM83:       ld bc,0
 ; SM83-NEXT:  ld hl,16
-; SM83-NEXT:  call ___z80_memset_builtin
+; SM83-NEXT:  call ___reg_memset
 ; SM83-NEXT:  ld bc,16
 ; SM83-NEXT:  ;APP
 ; Z80-LABEL:  _f:
 ; Z80:        ld de,0
 ; Z80-NEXT:   ld bc,16
-; Z80-NEXT:   call ___z80_memset_builtin
+; Z80-NEXT:   call ___reg_memset
 ; Z80-NEXT:   ld bc,16
 ; Z80-NEXT:   ;APP
 ; O0-LABEL:   _f:
-; O0:         call ___z80_memset_builtin
+; O0:         call ___reg_memset
 ; O0:         ld b,(hl)
 ; O0-NEXT:    ;APP
 define i16 @f(ptr %p) {

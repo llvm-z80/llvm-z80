@@ -112,7 +112,7 @@ on Windows.
 
 ```bash
 cmake -C clang/cmake/caches/Z80.cmake -G Ninja -S llvm -B build
-ninja -C build # Build llc + clang + lld + Z80Runtime
+ninja -C build # Build llc + clang + lld
 ```
 
 ## Usage
@@ -169,11 +169,8 @@ clang --target=z80 input.s -o output.elf
 # LLVM IR → assembly → object → link (SDCC path)
 clang --target=z80 -O1 -S -emit-llvm input.c -o input.ll
 llc -mtriple=z80 -O1 -z80-asm-format=sdasz80 input.ll -o input.s
-sdasz80 -g -o input.rel input.s
-sdldz80 -i output.ihx input.rel build/lib/z80/z80_rt.lib
+clang --target=z80-unknown-none-sdcc input.s -o output.ihx
 ```
-
-Runtime libraries are built at `build/lib/z80/` and `build/lib/sm83/`.
 
 ## Releases
 
