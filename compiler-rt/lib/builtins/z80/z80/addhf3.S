@@ -43,7 +43,7 @@ __ahf_ordered:
     ld      a, h
     and     #0x7C
     cp      #0x7C
-    jr      z, __ahf_special
+    jp      z, __ahf_special
 
     ; B = sign of the result in bit 7, 1 in bit 0 to subtract
     ld      a, h
