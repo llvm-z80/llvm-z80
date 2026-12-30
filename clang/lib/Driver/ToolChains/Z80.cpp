@@ -277,25 +277,25 @@ void z80::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   // No dynamic linking on Z80
   CmdArgs.push_back("-static");
 
-  // Use the default linker script (flat memory, .text at 0x0000).
-  const char *LDScriptName = IsSM83 ? "sm83.ld" : "z80.ld";
-  SmallString<256> LDScript(TC.getDriver().Dir);
-  llvm::sys::path::append(LDScript, "..", "lib", SubDir, LDScriptName);
-  if (llvm::sys::fs::exists(LDScript)) {
-    CmdArgs.push_back("-T");
-    CmdArgs.push_back(Args.MakeArgString(LDScript));
-  } else {
-    // Fallback: set entry point manually if no linker script found.
-    CmdArgs.push_back("-e");
-    CmdArgs.push_back("_start");
-  }
-
   // Output
   CmdArgs.push_back("-o");
   CmdArgs.push_back(Output.getFilename());
 
+  // TODO: Remove the bundled script and crt0 once picolibc migration done.
+  // Use the default linker script (flat memory, .text at 0x0000).
+  if (!Args.hasArg(options::OPT_r)) {
+    SmallString<256> LDScript(TC.getDriver().Dir);
+    llvm::sys::path::append(LDScript, "..", "lib", SubDir,
+                            IsSM83 ? "sm83.ld" : "z80.ld");
+    if (llvm::sys::fs::exists(LDScript)) {
+      CmdArgs.push_back("--default-script");
+      CmdArgs.push_back(Args.MakeArgString(LDScript));
+    }
+  }
+
   // Link crt0 first so startup code is at address 0x0000.
-  if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles)) {
+  if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles,
+                   options::OPT_r)) {
     SmallString<256> Crt0Path(TC.getDriver().Dir);
     llvm::sys::path::append(Crt0Path, "..", "lib", SubDir,
                             IsSM83 ? "sm83_crt0.o" : "z80_crt0.o");
@@ -303,21 +303,13 @@ void z80::Linker::ConstructJob(Compilation &C, const JobAction &JA,
       CmdArgs.push_back(Args.MakeArgString(Crt0Path));
   }
 
-  // Add input object files.
-  for (const auto &II : Inputs) {
-    if (II.isFilename())
-      CmdArgs.push_back(II.getFilename());
-  }
+  Args.addAllArgs(CmdArgs, {options::OPT_L, options::OPT_T_Group,
+                            options::OPT_s, options::OPT_t, options::OPT_u});
+  AddLinkerInputs(TC, Inputs, Args, CmdArgs, JA);
 
-  // Auto-link runtime library archive if found.
-  if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nodefaultlibs)) {
-    std::string RtLib = TC.getCompilerRT(Args, "builtins");
-    if (llvm::sys::fs::exists(RtLib))
-      CmdArgs.push_back(Args.MakeArgString(RtLib));
-  }
-
-  // Forward user linker flags (-Wl, -Xlinker).
-  Args.AddAllArgValues(CmdArgs, options::OPT_Wl_COMMA, options::OPT_Xlinker);
+  if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nodefaultlibs,
+                   options::OPT_r))
+    AddRunTimeLibs(TC, TC.getDriver(), CmdArgs, Args);
 
   const char *Exec = Args.MakeArgString(TC.GetProgramPath("ld.lld"));
   C.addCommand(std::make_unique<Command>(JA, *this, ResponseFileSupport::None(),

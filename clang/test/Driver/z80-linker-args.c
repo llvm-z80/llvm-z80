@@ -25,3 +25,26 @@
 // RUN: %clang -### --target=z80 %s -resource-dir %t.res -nodefaultlibs 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=NOBUILTINS
 // NOBUILTINS-NOT: libclang_rt.builtins
+
+// The linker options reach ld.lld, and the libraries come before the builtins.
+// RUN: rm -rf %t.tree && mkdir -p %t.tree/bin %t.tree/lib/z80
+// RUN: touch %t.tree/lib/z80/z80.ld %t.tree/lib/z80/z80_crt0.o
+// RUN: %clang -### --target=z80 %s -resource-dir %t.res \
+// RUN:   -ccc-install-dir %t.tree/bin -T my.ld -Ldir -lfoo -Wl,--gc-sections \
+// RUN:   -lbar 2>&1 | FileCheck %s --check-prefix=FORWARD
+// FORWARD-NOT: argument unused
+// FORWARD: "{{[^"]*}}ld.lld"
+// FORWARD-SAME: "--default-script" "{{[^"]*}}z80.ld"
+// FORWARD-SAME: "{{[^"]*}}z80_crt0.o"
+// FORWARD-SAME: "-T" "my.ld" "-Ldir"
+// FORWARD-SAME: "-lfoo" "--gc-sections" "-lbar" "{{[^"]*}}libclang_rt.builtins.a"
+// FORWARD-NOT: "--gc-sections"
+
+// -r links neither the default script, crt0 nor the builtins library.
+// RUN: %clang -### --target=z80 %s -resource-dir %t.res \
+// RUN:   -ccc-install-dir %t.tree/bin -r 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=RELOCATABLE \
+// RUN:     --implicit-check-not=--default-script --implicit-check-not=crt0 \
+// RUN:     --implicit-check-not=libclang_rt.builtins
+// RELOCATABLE: "{{[^"]*}}ld.lld"
+// RELOCATABLE-SAME: "-r"
