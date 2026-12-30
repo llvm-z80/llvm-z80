@@ -64,6 +64,9 @@ uint8_t *z80RunMemory(void);
 
 void z80RunSetPC(uint16_t PC);
 
+/* Prints the program's console output to stdout. */
+void z80RunEnableConsole(void);
+
 uint16_t z80RunReg(Z80RunReg Reg);
 
 Z80RunResult z80RunExecute(uint64_t MaxCycles);

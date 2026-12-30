@@ -74,6 +74,12 @@ cl::opt<std::string>
                         "for '-'"),
                cl::value_desc("file"), cl::cat(Category));
 
+cl::opt<bool> ConsoleFlag(
+    "console",
+    cl::desc("Print the bytes written to port 0xE9 on the Z80, or sent through "
+             "the serial port (0xFF01, 0xFF02) on the SM83"),
+    cl::cat(Category));
+
 cl::opt<bool> Verbose("v", cl::desc("Describe the outcome even when it passes"),
                       cl::cat(Category));
 
@@ -223,6 +229,8 @@ int main(int argc, char **argv) {
   z80RunInit(CPU);
   std::memcpy(z80RunMemory(), P.Image.data(), P.Image.size());
   z80RunSetPC(P.Entry);
+  if (ConsoleFlag)
+    z80RunEnableConsole();
   Z80RunResult Run = z80RunExecute(*MaxCycles);
 
   json::Object Report{{"file", InputPath},

@@ -61,19 +61,13 @@ optimization level with the variants below, all of them with
 
 ## z80-run
 
-z80-run is a Z80 code runner that uses the z88dk-ticks CPU core. The goal is to
-read a linked ELF or Intel HEX file and test the program quickly.
+z80-run runs a linked program on the CPU core of z88dk-ticks and checks the
+result. The differences from z88dk-ticks are:
 
-* z80-run loads an ELF or Intel HEX file, takes the CPU from the ELF header,
-  and reads the result from a register or a variable when the program halts.
-* z80-run stops at `HALT` and at a jump to itself.
-* Memory is a flat 64 KB array. I/O ports, interrupts and memory banking are
-  not emulated, and there is no debugger.
-* The emulator core is built at `-O3` with profile-guided optimization, trained
-  on CoreMark compiled by this repository's Clang and by SDCC.
-
-With these features left out on purpose and with suitable optimizations,
-z80-run runs 3 to 5 times as fast as z88dk-ticks compiled the usual way.
+* z80-run loads ELF and Intel HEX files instead of raw binaries.
+* A run ends at `HALT`, and z80-run also detects endless loops and faults.
+* Interrupts, memory banking, I/O devices and the debugger are left out.
+* z80-run is 3 to 5 times as fast.
 
 ```bash
 z80-run [options] <ELF or Intel HEX file>
@@ -86,6 +80,7 @@ z80-run [options] <ELF or Intel HEX file>
 | `--expect-result=<value>\|any` | value the result must have. Defaults to 0 |
 | `--max-cycles=<n>` | T-states the program may spend, with an optional `k`, `M`, `G` or `T` suffix. Defaults to `10G` |
 | `--report=<file>\|-` | writes the outcome as JSON |
+| `--console` | prints the bytes written to port 0xE9 on the Z80, or sent through the serial port (0xFF01, 0xFF02) on the SM83 |
 | `-v` | describes the outcome even when the program passes |
 
 The program runs from its entry point until one of these:
