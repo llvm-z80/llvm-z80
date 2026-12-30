@@ -257,10 +257,26 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
       .lower();
 
   // G_MERGE_VALUES, G_UNMERGE_VALUES
+  // i16 from i8 parts: legal
+  // parts below i8:    widen (shifts and ors in the whole value)
   // The artifact combiner folds away G_MERGE_VALUES and G_UNMERGE_VALUES wider
   // than s16.
-  getActionDefinitionsBuilder(G_MERGE_VALUES).legalFor({{S16, S8}});
-  getActionDefinitionsBuilder(G_UNMERGE_VALUES).legalFor({{S8, S16}});
+  for (unsigned Op : {G_MERGE_VALUES, G_UNMERGE_VALUES}) {
+    unsigned BigTyIdx = Op == G_MERGE_VALUES ? 0 : 1;
+    unsigned LitTyIdx = Op == G_MERGE_VALUES ? 1 : 0;
+    getActionDefinitionsBuilder(Op)
+        .legalIf(
+            LegalityPredicates::all(LegalityPredicates::typeIs(BigTyIdx, S16),
+                                    LegalityPredicates::typeIs(LitTyIdx, S8)))
+        .widenScalarIf(
+            LegalityPredicates::all(
+                LegalityPredicates::isScalar(BigTyIdx),
+                LegalityPredicates::scalarNarrowerThan(LitTyIdx, 8)),
+            [=](const LegalityQuery &Q) {
+              unsigned Size = PowerOf2Ceil(Q.Types[BigTyIdx].getSizeInBits());
+              return std::pair(LitTyIdx, LLT::scalar(std::max(Size, 8u)));
+            });
+  }
 
   // G_BITCAST
   getActionDefinitionsBuilder(G_BITCAST).lower();
@@ -487,9 +503,15 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
   // i24, i48:       lower (split into power-of-2 parts)
   // i32, i64, i128: narrow (split into i16 parts)
   // extending G_LOAD, truncating G_STORE: narrow (to the memory type)
+  // <N x i1>:       bitcast (to iN, since the elements are packed bits)
   getActionDefinitionsBuilder({G_LOAD, G_STORE})
       .legalForTypesWithMemDesc(
           {{S8, P0, S8, 1}, {S16, P0, S16, 1}, {P0, P0, P0, 1}})
+      .bitcastIf(LegalityPredicates::elementTypeIs(0, S1),
+                 [](const LegalityQuery &Q) {
+                   return std::pair(0u,
+                                    LLT::scalar(Q.Types[0].getSizeInBits()));
+                 })
       .scalarize(0)
       .lowerIfMemSizeNotByteSizePow2()
       .narrowScalarIf(
