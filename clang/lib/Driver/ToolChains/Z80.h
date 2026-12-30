@@ -97,6 +97,9 @@ public:
   }
   bool isPICDefaultForced() const override { return false; }
   bool HasNativeLLVMSupport() const override { return true; }
+  RuntimeLibType GetDefaultRuntimeLibType() const override {
+    return ToolChain::RLT_CompilerRT;
+  }
 
   void
   addClangTargetOptions(const llvm::opt::ArgList &DriverArgs,
