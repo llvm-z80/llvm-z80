@@ -24,8 +24,8 @@
 ; two activations of the module's own copy of the block-copy runtime can be
 ; live at once.  The name is the one the libcall table gives that routine:
 ; the register-argument form, since that is what selection actually calls.
-; ON-NOT: __z80_memcpy_builtin.frame
-define ptr @__z80_memcpy_builtin(ptr %d, ptr %s, i16 %n) norecurse {
+; ON-NOT: __reg_memcpy.frame
+define ptr @__reg_memcpy(ptr %d, ptr %s, i16 %n) norecurse {
 entry:
   %saved = alloca ptr
   store volatile ptr %d, ptr %saved
@@ -84,5 +84,5 @@ attributes #0 = { norecurse "nonreentrant" }
 
 ; The frame aliases are defined after the last function, so check the
 ; excluded functions again past the positive match above.
-; ON-NOT: __z80_memcpy_builtin.frame
+; ON-NOT: __reg_memcpy.frame
 ; ON-NOT: dead.frame

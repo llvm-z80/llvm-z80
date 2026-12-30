@@ -320,7 +320,7 @@ define i16 @indirect(ptr %fp, i16 %a) {
 ; Z80 copies a constant-size block inline; SM83 calls the runtime helper.
 ; SM83-LABEL: _libcall:
 ; SM83:        ld hl,10
-; SM83-NEXT:   jp ___z80_memcpy_builtin
+; SM83-NEXT:   jp ___reg_memcpy
 define void @libcall(ptr %d, ptr %s) {
   tail call void @llvm.memcpy.p0.p0.i16(ptr %d, ptr %s, i16 10, i1 false)
   ret void
@@ -328,7 +328,7 @@ define void @libcall(ptr %d, ptr %s) {
 
 ; The memcpy helper returns nothing, so the destination is returned here.
 ; SM83-LABEL: _libcall_ret:
-; SM83:        call ___z80_memcpy_builtin
+; SM83:        call ___reg_memcpy
 ; SM83:        ret
 define ptr @libcall_ret(ptr %d, ptr %s) {
   tail call void @llvm.memcpy.p0.p0.i16(ptr %d, ptr %s, i16 10, i1 false)

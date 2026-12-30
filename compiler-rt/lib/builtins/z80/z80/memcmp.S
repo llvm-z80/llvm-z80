@@ -3,7 +3,7 @@
 	.globl _memcmp
 
 ;===------------------------------------------------------------------------===;
-; ___z80_memcmp_builtin - Compare memory blocks, shared body
+; ___memcmp_body - Compare memory blocks, shared body
 ;
 ; Input:  HL = ptr1, DE = ptr2, BC = size
 ; Output: DE = negative / zero / positive
@@ -15,27 +15,27 @@
 ; the carry flag: sign-extending the difference would make 0x00 against 0xFF
 ; positive.
 ;===------------------------------------------------------------------------===;
-___z80_memcmp_builtin:
+___memcmp_body:
 	ld	a, b
 	or	c
-	jr	z, ___z80_memcmp_eq	; size == 0 compares equal
+	jr	z, ___memcmp_eq	; size == 0 compares equal
 	ex	de, hl			; HL = ptr2 (CPI's pointer), DE = ptr1
-___z80_memcmp_loop:
+___memcmp_loop:
 	ld	a, (de)			; A = *ptr1
 	inc	de
 	cpi				; A - *ptr2; HL++; BC--
-	jr	nz, ___z80_memcmp_diff
-	jp	pe, ___z80_memcmp_loop	; P/V stays set while BC != 0
-___z80_memcmp_eq:
+	jr	nz, ___memcmp_diff
+	jp	pe, ___memcmp_loop	; P/V stays set while BC != 0
+___memcmp_eq:
 	ld	de, #0
 	ret
-___z80_memcmp_diff:
+___memcmp_diff:
 	dec	hl			; back to the byte that differed
 	cp	(hl)			; carry set when *ptr1 < *ptr2
-	jr	c, ___z80_memcmp_less
+	jr	c, ___memcmp_less
 	ld	de, #1
 	ret
-___z80_memcmp_less:
+___memcmp_less:
 	ld	de, #0xFFFF
 	ret
 
@@ -51,7 +51,7 @@ _memcmp:
 	add	ix, sp
 	ld	c, 4(ix)	; BC = size
 	ld	b, 5(ix)
-	call	___z80_memcmp_builtin
+	call	___memcmp_body
 	pop	ix
 	pop	bc		; save return address
 	inc	sp

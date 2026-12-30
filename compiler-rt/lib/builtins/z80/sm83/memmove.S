@@ -18,7 +18,7 @@ _memmove:
     ld      a, (hl+)
     ld      h, (hl)
     ld      l, a            ; HL = n
-    call    ___z80_memmove_builtin
+    call    ___reg_memmove
     pop     bc              ; BC = dst
     pop     hl              ; HL = return address
     add     sp, #2          ; drop n

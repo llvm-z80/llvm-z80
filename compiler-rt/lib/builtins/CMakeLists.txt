@@ -1076,10 +1076,142 @@ set(ve_SOURCES
 
 set(m68k_SOURCES ${GENERIC_SOURCES})
 
-# Z80/SM83 builtins are built by llvm/lib/Target/Z80/CMakeLists.txt
-# (via the Z80Runtime target) rather than the standard compiler-rt pipeline,
-# because they use hand-written SDCC-dialect assembly requiring llvm-mc or
-# external sdasz80/sdasgb.
+# Z80 arch
+set(z80_SOURCES
+  z80/z80/addsf3.S
+  z80/z80/bcmp.S
+  z80/z80/bzero.S
+  z80/z80/call_iy.S
+  z80/z80/ceilf.S
+  z80/z80/cmphf2.S
+  z80/z80/cmpsf2.S
+  z80/z80/divhi3.S
+  z80/z80/divmoddi3.S
+  z80/z80/divmodhi4.S
+  z80/z80/divmodsi3.S
+  z80/z80/divmodsi4.S
+  z80/z80/divmodti3.S
+  z80/z80/divsf3.S
+  z80/z80/extendhfsf2.S
+  z80/z80/fixhfsi.S
+  z80/z80/fixsfdi.S
+  z80/z80/fixsfsi.S
+  z80/z80/fixsfti.S
+  z80/z80/fixunssfdi.S
+  z80/z80/fixunssfti.S
+  z80/z80/floatsihf.S
+  z80/z80/floatsisf.S
+  z80/z80/floatxisf.S
+  z80/z80/floorf.S
+  z80/z80/fmaxf.S
+  z80/z80/fmaximum_numf.S
+  z80/z80/fminf.S
+  z80/z80/fminimum_numf.S
+  z80/z80/fmodf.S
+  z80/z80/lrintf.S
+  z80/z80/lroundf.S
+  z80/z80/memchr.S
+  z80/z80/memcmp.S
+  z80/z80/memcpy.S
+  z80/z80/memmove.S
+  z80/z80/memset.S
+  z80/z80/modff.S
+  z80/z80/modhi3.S
+  z80/z80/muldi3.S
+  z80/z80/mulhi3.S
+  z80/z80/mulhisi3.S
+  z80/z80/mulsf3.S
+  z80/z80/mulsi3.S
+  z80/z80/reg_memcpy.S
+  z80/z80/reg_memmove.S
+  z80/z80/reg_memset.S
+  z80/z80/rintf.S
+  z80/z80/roundf.S
+  z80/z80/stpcpy.S
+  z80/z80/strcat.S
+  z80/z80/strchr.S
+  z80/z80/strcmp.S
+  z80/z80/strcpy.S
+  z80/z80/strlen.S
+  z80/z80/strncmp.S
+  z80/z80/strncpy.S
+  z80/z80/strnlen.S
+  z80/z80/truncf.S
+  z80/z80/truncsfhf2.S
+  z80/z80/udivhi3.S
+  z80/z80/udivmodsi4.S
+  z80/z80/udivqi3.S
+  z80/z80/umodhi3.S
+  z80/z80/umodqi3.S
+  z80/z80/umulhi3.S
+  z80/z80/umulhisi3.S
+)
+
+# SM83 arch
+set(sm83_SOURCES
+  z80/sm83/addsf3.S
+  z80/sm83/bcmp.S
+  z80/sm83/bzero.S
+  z80/sm83/call_hl.S
+  z80/sm83/ceilf.S
+  z80/sm83/cmpsf2.S
+  z80/sm83/divhi3.S
+  z80/sm83/divmoddi3.S
+  z80/sm83/divmodhi4.S
+  z80/sm83/divmodsi3.S
+  z80/sm83/divmodsi4.S
+  z80/sm83/divmodti3.S
+  z80/sm83/divsf3.S
+  z80/sm83/fixsfdi.S
+  z80/sm83/fixsfsi.S
+  z80/sm83/fixsfti.S
+  z80/sm83/fixunssfdi.S
+  z80/sm83/fixunssfti.S
+  z80/sm83/floatsisf.S
+  z80/sm83/floatxisf.S
+  z80/sm83/floorf.S
+  z80/sm83/fmaxf.S
+  z80/sm83/fmaximum_numf.S
+  z80/sm83/fminf.S
+  z80/sm83/fminimum_numf.S
+  z80/sm83/fmodf.S
+  z80/sm83/lrintf.S
+  z80/sm83/lroundf.S
+  z80/sm83/memchr.S
+  z80/sm83/memcmp.S
+  z80/sm83/memcpy.S
+  z80/sm83/memmove.S
+  z80/sm83/memset.S
+  z80/sm83/modff.S
+  z80/sm83/modhi3.S
+  z80/sm83/muldi3.S
+  z80/sm83/mulhi3.S
+  z80/sm83/mulhisi3.S
+  z80/sm83/mulsf3.S
+  z80/sm83/mulsi3.S
+  z80/sm83/reg_memcpy.S
+  z80/sm83/reg_memmove.S
+  z80/sm83/reg_memset.S
+  z80/sm83/rintf.S
+  z80/sm83/roundf.S
+  z80/sm83/stpcpy.S
+  z80/sm83/strcat.S
+  z80/sm83/strchr.S
+  z80/sm83/strcmp.S
+  z80/sm83/strcpy.S
+  z80/sm83/strlen.S
+  z80/sm83/strncmp.S
+  z80/sm83/strncpy.S
+  z80/sm83/strnlen.S
+  z80/sm83/truncf.S
+  z80/sm83/udivhi3.S
+  z80/sm83/udivmodsi4.S
+  z80/sm83/udivqi3.S
+  z80/sm83/umodhi3.S
+  z80/sm83/umodqi3.S
+  z80/sm83/umulhi3.S
+  z80/sm83/umulhisi3.S
+)
 
 add_custom_target(builtins)
 set_target_properties(builtins PROPERTIES FOLDER "compiler-rt/Metatargets")
@@ -1230,6 +1362,10 @@ else ()
       get_compiler_rt_output_dir(${arch} BUILTIN_LIB_OUTPUT_DIR)
       set_output_name(BUILTIN_LIB_OUTPUT_NAME clang_rt.builtins ${arch})
       file(WRITE "${BUILTIN_LIB_OUTPUT_DIR}/${BUILTIN_LIB_OUTPUT_NAME}.sources.txt" "${${arch}_SOURCES}")
+
+      if("${arch}" MATCHES "^(z80|sm83)$")
+        add_subdirectory(z80)
+      endif()
 
       # For spirv64, produce a combined bitcode file alongside the static archive.
       # -mlink-builtin-bitcode expects raw LLVM IR and cannot unpack a static archive,

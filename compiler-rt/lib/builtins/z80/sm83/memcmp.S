@@ -3,7 +3,7 @@
 	.globl _memcmp
 
 ;===------------------------------------------------------------------------===;
-; ___z80_memcmp_builtin - Compare memory blocks, shared body
+; ___memcmp_body - Compare memory blocks, shared body
 ;
 ; Input:  DE = ptr1, BC = ptr2, HL = size
 ; Output: BC = negative / zero / positive
@@ -15,32 +15,32 @@
 ; the carry flag: sign-extending the difference would make 0x00 against 0xFF
 ; positive.
 ;===------------------------------------------------------------------------===;
-___z80_memcmp_builtin:
+___memcmp_body:
 	ld	a, h
 	or	l
-	jr	z, ___z80_memcmp_eq	; size == 0 compares equal
+	jr	z, ___memcmp_eq	; size == 0 compares equal
 	push	bc		; hold ptr2
 	ld	b, h
 	ld	c, l		; BC = size
 	pop	hl		; HL = ptr2
-___z80_memcmp_loop:
+___memcmp_loop:
 	ld	a, (de)		; A = *ptr1
 	cp	(hl)		; zero if equal, carry if *ptr1 < *ptr2
-	jr	nz, ___z80_memcmp_diff
+	jr	nz, ___memcmp_diff
 	inc	de
 	inc	hl
 	dec	bc
 	ld	a, b
 	or	c
-	jr	nz, ___z80_memcmp_loop
-___z80_memcmp_eq:
+	jr	nz, ___memcmp_loop
+___memcmp_eq:
 	ld	bc, #0
 	ret
-___z80_memcmp_diff:
-	jr	c, ___z80_memcmp_less
+___memcmp_diff:
+	jr	c, ___memcmp_less
 	ld	bc, #1
 	ret
-___z80_memcmp_less:
+___memcmp_less:
 	ld	bc, #0xFFFF
 	ret
 
@@ -55,7 +55,7 @@ _memcmp:
 	ld	a, (hl+)
 	ld	h, (hl)
 	ld	l, a		; HL = size; DE and BC are already in place
-	call	___z80_memcmp_builtin
+	call	___memcmp_body
 	pop	hl		; return address
 	add	sp, #2		; callee-cleanup: skip 2 bytes of stack args
 	jp	(hl)

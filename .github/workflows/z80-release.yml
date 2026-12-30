@@ -168,7 +168,7 @@ jobs:
       - name: Install and smoke test
         run: |
           cmake --install build --prefix stage --strip
-          printf 'int main(void) { return 0; }\n' > smoke.c
+          printf 'volatile int x = 6;\nint main(void) { return x / 7; }\n' > smoke.c
           for target in z80 sm83; do
             stage/bin/clang --target=$target -O1 smoke.c -o smoke-$target.elf
           done
@@ -211,7 +211,7 @@ jobs:
           # build has the SDCC tools for its .rel/.lib form.
           linux=pkg/$base-Linux-X64
           for arch in z80 sm83; do
-            if [ ! -f "$linux/lib/$arch/${arch}_rt.lib" ]; then
+            if [ ! -f "$linux/lib/$arch/${arch}_sdcc_rt.lib" ]; then
               echo "::error::Linux-X64 has no SDCC-format $arch runtime"
               exit 1
             fi

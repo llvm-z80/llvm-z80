@@ -19,7 +19,7 @@ declare void @llvm.memset.p0.i16(ptr nocapture writeonly, i8, i16, i1 immarg)
 define void @test_memcpy(ptr %dst, ptr %src, i16 %n) {
 ; CHECK-LABEL: _test_memcpy:
 ; SM83-LABEL: _test_memcpy:
-; SM83:       call ___z80_memcpy_builtin
+; SM83:       call ___reg_memcpy
 ; CHECK:       ld a,b
 ; CHECK-NEXT:  or c
 ; CHECK-NEXT:  jr z,[[SKIP:\.L[A-Za-z0-9_]+]]
@@ -35,7 +35,7 @@ define void @test_memcpy_constant(ptr %dst, ptr %src) {
 ; CHECK-LABEL: _test_memcpy_constant:
 ; SM83-LABEL: _test_memcpy_constant:
 ; SM83:       ld hl,#16
-; SM83-NEXT:  call ___z80_memcpy_builtin
+; SM83-NEXT:  call ___reg_memcpy
 ; What matters here is that a constant length stays inline: the count goes in
 ; BC and the copy is a bare LDIR, with no call and no zero guard.  Which
 ; instructions move the pointers into HL and DE is register allocation, and
@@ -66,7 +66,7 @@ define void @test_memmove_constant_forward() {
 ; CHECK-LABEL: _test_memmove_constant_forward:
 ; SM83-LABEL: _test_memmove_constant_forward:
 ; SM83:       ld hl,#16
-; SM83-NEXT:  call ___z80_memmove_builtin
+; SM83-NEXT:  call ___reg_memmove
 ; Copying down onto a lower address is safe forward, so this one stays LDIR
 ; and addresses the regions from their starts rather than their ends.
 ; CHECK:       ld hl,#_memmove_buf+24
@@ -86,7 +86,7 @@ define void @test_memmove_constant_backward() {
 ; CHECK-LABEL: _test_memmove_constant_backward:
 ; SM83-LABEL: _test_memmove_constant_backward:
 ; SM83:       ld hl,#16
-; SM83-NEXT:  call ___z80_memmove_builtin
+; SM83-NEXT:  call ___reg_memmove
 ; A backward copy starts from the last byte of each region, so the two end
 ; pointers are one short of a full length past their bases: 8+15 and 24+15.
 ; Getting either offset wrong, or picking LDIR, corrupts the overlap. The
@@ -108,7 +108,7 @@ define void @test_memmove_constant_backward() {
 define void @test_memmove_known_direction_runtime_size(i16 %n) {
 ; CHECK-LABEL: _test_memmove_known_direction_runtime_size:
 ; SM83-LABEL: _test_memmove_known_direction_runtime_size:
-; SM83:       call ___z80_memmove_builtin
+; SM83:       call ___reg_memmove
 ; CHECK:       ld a,b
 ; CHECK-NEXT:  or c
 ; CHECK-NEXT:  ret z
@@ -126,7 +126,7 @@ define void @test_memmove_known_direction_runtime_size(i16 %n) {
 define void @test_memmove_backward_runtime_size(i16 %n) {
 ; CHECK-LABEL: _test_memmove_backward_runtime_size:
 ; SM83-LABEL: _test_memmove_backward_runtime_size:
-; SM83:       call ___z80_memmove_builtin
+; SM83:       call ___reg_memmove
 ; CHECK:       ld a,b
 ; CHECK-NEXT:  or c
 ; CHECK-NEXT:  ret z
@@ -158,11 +158,11 @@ define void @test_memmove_zero(ptr %dst, ptr %src) {
 define void @test_memmove(ptr %dst, ptr %src, i16 %n) {
 ; CHECK-LABEL: _test_memmove:
 ; SM83-LABEL: _test_memmove:
-; SM83:       call ___z80_memmove_builtin
+; SM83:       call ___reg_memmove
 ; CHECK:       ld c,(hl)
 ; CHECK:       ld b,(hl)
 ; CHECK-NOT:   push
-; CHECK:       call ___z80_memmove_builtin
+; CHECK:       call ___reg_memmove
   call void @llvm.memmove.p0.p0.i16(ptr %dst, ptr %src, i16 %n, i1 false)
   ret void
 }
@@ -174,8 +174,8 @@ define void @test_memset(ptr %dst, i8 %val, i16 %n) {
 ; SM83-LABEL: _test_memset:
 ; SM83:       ld c,a
 ; SM83-NEXT:  ld b,#0
-; SM83-NEXT:  call ___z80_memset_builtin
-; CHECK:       call ___z80_memset_builtin
+; SM83-NEXT:  call ___reg_memset
+; CHECK:       call ___reg_memset
   call void @llvm.memset.p0.i16(ptr %dst, i8 %val, i16 %n, i1 false)
   ret void
 }
@@ -186,7 +186,7 @@ define void @test_memset_zext(ptr %dst, i8 %val, i16 %n) {
 ; SM83-LABEL: _test_memset_zext:
 ; SM83:       ld c,a
 ; SM83-NEXT:  ld b,#0
-; SM83-NEXT:  call ___z80_memset_builtin
+; SM83-NEXT:  call ___reg_memset
 ; CHECK:       ld {{[a-z]}},#0
   call void @llvm.memset.p0.i16(ptr %dst, i8 %val, i16 %n, i1 false)
   ret void

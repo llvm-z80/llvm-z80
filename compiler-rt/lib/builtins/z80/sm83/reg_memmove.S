@@ -1,8 +1,8 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
-    .globl  ___z80_memmove_builtin
+    .globl  ___reg_memmove
 ;===------------------------------------------------------------------------===;
-;@ void __z80_memmove_builtin(uint8_t *dst __reg(DE), const uint8_t *src __reg(BC), uint16_t n __reg(HL))
+;@ void __reg_memmove(uint8_t *dst __reg(DE), const uint8_t *src __reg(BC), uint16_t n __reg(HL))
 ;@     modifies
 ;@         dst[0 .. n];
 ;@     ensures
@@ -11,7 +11,7 @@
 ;@         samples 1000000;
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
-___z80_memmove_builtin:
+___reg_memmove:
     ld      a, h
     or      l
     ret     z                           ; n = 0
@@ -19,14 +19,14 @@ ___z80_memmove_builtin:
     sub     c
     ld      a, d
     sbc     a, b
-    jr      c, ___z80_memmove_fwd       ; dst < src copies upward
+    jr      c, ___reg_memmove_fwd       ; dst < src copies upward
     ld      a, e
     sub     c
-    jr      nz, ___z80_memmove_back
+    jr      nz, ___reg_memmove_back
     ld      a, d
     sub     b
     ret     z                           ; dst = src
-___z80_memmove_back:
+___reg_memmove_back:
     ; dst > src copies downward from the last byte of each region.
     push    hl
     ld      h, b
@@ -44,30 +44,30 @@ ___z80_memmove_back:
     inc     b
     dec     bc
     inc     c
-___z80_memmove_back_loop:
+___reg_memmove_back_loop:
     ld      a, (de)
     dec     de
     ld      (hl-), a
     dec     c
-    jr      nz, ___z80_memmove_back_loop
+    jr      nz, ___reg_memmove_back_loop
     dec     b
-    jr      nz, ___z80_memmove_back_loop
+    jr      nz, ___reg_memmove_back_loop
     ret
-___z80_memmove_fwd:
+___reg_memmove_fwd:
     push    bc
     ld      b, h
     ld      c, l            ; BC = n
     pop     hl              ; HL = src
     inc     c
     dec     c
-    jr      z, ___z80_memmove_fwd_loop
+    jr      z, ___reg_memmove_fwd_loop
     inc     b
-___z80_memmove_fwd_loop:
+___reg_memmove_fwd_loop:
     ld      a, (hl+)
     ld      (de), a
     inc     de
     dec     c
-    jr      nz, ___z80_memmove_fwd_loop
+    jr      nz, ___reg_memmove_fwd_loop
     dec     b
-    jr      nz, ___z80_memmove_fwd_loop
+    jr      nz, ___reg_memmove_fwd_loop
     ret

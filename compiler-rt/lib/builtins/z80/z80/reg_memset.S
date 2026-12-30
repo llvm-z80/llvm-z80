@@ -1,8 +1,8 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
-    .globl  ___z80_memset_builtin
+    .globl  ___reg_memset
 ;===------------------------------------------------------------------------===;
-;@ void __z80_memset_builtin(uint8_t *dst __reg(HL), uint16_t c __reg(DE), uint16_t n __reg(BC))
+;@ void __reg_memset(uint8_t *dst __reg(HL), uint16_t c __reg(DE), uint16_t n __reg(BC))
 ;@     modifies
 ;@         dst[0 .. n];
 ;@     ensures
@@ -12,7 +12,7 @@
 ;@         samples 1000000;
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
-___z80_memset_builtin:
+___reg_memset:
     ld      a, b
     or      c
     ret     z               ; n = 0

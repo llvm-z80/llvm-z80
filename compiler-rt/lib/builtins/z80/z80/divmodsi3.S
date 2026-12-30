@@ -18,7 +18,7 @@
 ; Output: HLDE = result; the caller pops the divisor
 ;
 ; The signed forms negate the divisor in its stack slot. __udivmodsi and the
-; sign helpers are shared with udivmodsi4.asm and divmodsi4.asm.
+; sign helpers are shared with udivmodsi4.S and divmodsi4.S.
 ;===------------------------------------------------------------------------===;
 ___udivsi3:
 	ld	c, #0

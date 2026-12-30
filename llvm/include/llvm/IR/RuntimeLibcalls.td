@@ -5408,12 +5408,12 @@ def : LibraryExclusion<"libm", isXCore, [sincos, sincosf]>;
 // Compiler-emitted block copies use these instead of the C routines, which
 // take the length on the stack. They take every argument in a register and
 // return nothing, like ARM's __aeabi_mem*.
-def __z80_memcpy_builtin : RuntimeLibcallImpl<MEMCPY>;
-def __z80_memmove_builtin : RuntimeLibcallImpl<MEMMOVE>;
-def __z80_memset_builtin : RuntimeLibcallImpl<MEMSET>;
+def __reg_memcpy : RuntimeLibcallImpl<MEMCPY>;
+def __reg_memmove : RuntimeLibcallImpl<MEMMOVE>;
+def __reg_memset : RuntimeLibcallImpl<MEMSET>;
 
 def Z80MemCalls : LibcallsWithCC<
-  (add __z80_memcpy_builtin, __z80_memmove_builtin, __z80_memset_builtin),
+  (add __reg_memcpy, __reg_memmove, __reg_memset),
   Z80_BUILTIN>;
 
 // Indirect CALL trampoline
