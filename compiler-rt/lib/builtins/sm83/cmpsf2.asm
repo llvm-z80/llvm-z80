@@ -1,287 +1,173 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___unordsf2
-	.globl ___cmpsf2
-	.globl ___eqsf2
-	.globl ___nesf2
-	.globl ___ltsf2
-	.globl ___lesf2
-	.globl ___gtsf2
-	.globl ___gesf2
-
+    .area   _CODE
+    .globl  ___unordsf2
+    .globl  ___cmpsf2
+    .globl  ___eqsf2
+    .globl  ___nesf2
+    .globl  ___ltsf2
+    .globl  ___lesf2
+    .globl  ___gtsf2
+    .globl  ___gesf2
 ;===------------------------------------------------------------------------===;
-; ___unordsf2 - Check if either argument is NaN
-;
-; Input:  DEBC = a, stack = b
-; Output: BC = nonzero (1) if a or b is NaN, 0 if both ordered
+;@ int16_t __unordsf2(float a, float b)
+;@     ensures
+;@         result == (a != a || b != b);
+;@     tests
+;@         prove;
 ;===------------------------------------------------------------------------===;
-
-
 ___unordsf2:
-	; Check a: exponent==255 && mantissa!=0
-	; NaN: D[6:0]==0x7F && E[7]==1 && (E[6:0]|B|C)!=0
-	ld	a, d
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_unord_ck_b
-	bit	7, e
-	jr	z, __sm_unord_ck_b
-	ld	a, e
-	and	#0x7F
-	or	b
-	or	c
-	jr	nz, __sm_unord_yes
-__sm_unord_ck_b:
-	; Check b: stack at SP+2..SP+5
-	ldhl	sp, #5		; HL = &b_D
-	ld	a, (hl)
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_unord_no
-	ldhl	sp, #4		; HL = &b_E
-	ld	a, (hl)
-	bit	7, a
-	jr	z, __sm_unord_no
-	and	#0x7F
-	jr	nz, __sm_unord_yes
-	ldhl	sp, #3		; HL = &b_B
-	ld	a, (hl)
-	or	a
-	jr	nz, __sm_unord_yes
-	ldhl	sp, #2		; HL = &b_C
-	ld	a, (hl)
-	or	a
-	jr	nz, __sm_unord_yes
-__sm_unord_no:
-	ld	bc, #0
-	pop	hl		; return address
-	add	sp, #4		; callee-cleanup: skip 4 bytes of stack args
-	jp	(hl)
-__sm_unord_yes:
-	ld	bc, #1
-	pop	hl		; return address
-	add	sp, #4		; callee-cleanup: skip 4 bytes of stack args
-	jp	(hl)
-
+    ldhl    sp, #5
+    ld      a, d
+    or      #0x80
+    inc     a
+    jr      z, ___unordsf2_special
+    ld      a, (hl)
+    or      #0x80
+    inc     a
+    jr      nz, ___cmpsf2_equal ; return 0
+___unordsf2_special:
+    call    ___cmpsf2_isnan
+    ld      bc, #0
+    rl      c
+    jr      ___cmpsf2_return
 ;===------------------------------------------------------------------------===;
-; ___cmpsf2 / ___eqsf2 / ___nesf2 / ___ltsf2 / ___lesf2
-; Three-way float comparison
-;
-; Input:  DEBC = a, stack = b
-; Output: BC = -1 if a<b, 0 if a==b, +1 if a>b
-;         If either is NaN: BC = +1 (unordered)
+;@ int16_t __gtsf2(float a, float b)
+;@     ensures
+;@         a != a || b != b ? result == -1
+;@         : a < b ? result == -1
+;@         : a == b ? result == 0
+;@         : result == 1;
+;@     tests
+;@         prove;
 ;===------------------------------------------------------------------------===;
-
+___gtsf2:
+___gesf2:
+    ldhl    sp, #5
+    ld      a, d
+    or      #0x80
+    inc     a
+    jr      z, ___gtsf2_special
+    ld      a, (hl)
+    or      #0x80
+    inc     a
+    jr      nz, ___cmpsf2_ordered
+___gtsf2_special:
+    call    ___cmpsf2_isnan
+    jr      nc, ___cmpsf2_ordered
+    ld      bc, #-1
+    jr      ___cmpsf2_return
+;===------------------------------------------------------------------------===;
+;@ int16_t __cmpsf2(float a, float b)
+;@     ensures
+;@         a != a || b != b ? result == 1
+;@         : a < b ? result == -1
+;@         : a == b ? result == 0
+;@         : result == 1;
+;@     tests
+;@         prove;
+;===------------------------------------------------------------------------===;
 ___cmpsf2:
 ___eqsf2:
 ___nesf2:
 ___ltsf2:
 ___lesf2:
-	push	de		; save D for sign check; SP -= 2
-	; Stack: SP+0=E, SP+1=D, SP+2=ret_lo, SP+3=ret_hi
-	;        SP+4=b_C, SP+5=b_B, SP+6=b_E, SP+7=b_D
-
-	; --- NaN check: a ---
-	ld	a, d
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_cmp_nan_a_no
-	bit	7, e
-	jr	z, __sm_cmp_nan_a_no
-	ld	a, e
-	and	#0x7F
-	or	b
-	or	c
-	jp	nz, __sm_cmp_gt_p	; a is NaN → return +1
-__sm_cmp_nan_a_no:
-
-	; --- NaN check: b ---
-	ldhl	sp, #7		; HL = &b_D
-	ld	a, (hl)
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_cmp_begin
-	ldhl	sp, #6		; HL = &b_E
-	ld	a, (hl)
-	bit	7, a
-	jr	z, __sm_cmp_begin
-	and	#0x7F
-	jp	nz, __sm_cmp_gt_p	; b is NaN → return +1
-	ldhl	sp, #5		; HL = &b_B
-	ld	a, (hl)
-	or	a
-	jp	nz, __sm_cmp_gt_p
-	ldhl	sp, #4		; HL = &b_C
-	ld	a, (hl)
-	or	a
-	jp	nz, __sm_cmp_gt_p
-
-__sm_cmp_begin:
-	; --- ±0 == -0 check ---
-	ld	a, d
-	and	#0x7F
-	or	e
-	or	b
-	or	c
-	jr	nz, __sm_cmp_signs
-	; a is ±0, check if b is also ±0
-	ldhl	sp, #7		; HL = &b_D
-	ld	a, (hl)
-	and	#0x7F
-	ldhl	sp, #6		; HL = &b_E
-	or	(hl)
-	ldhl	sp, #5		; HL = &b_B
-	or	(hl)
-	ldhl	sp, #4		; HL = &b_C
-	or	(hl)
-	jr	z, __sm_cmp_eq_p	; b is also ±0 → equal
-
-__sm_cmp_signs:
-	; --- Compare signs ---
-	ldhl	sp, #7		; HL = &b_D
-	ld	a, d
-	xor	(hl)		; bit 7 differs if different signs
-	bit	7, a
-	jr	z, __sm_cmp_same_sign
-	; Different signs
-	bit	7, d
-	jr	nz, __sm_cmp_lt_p	; a negative, b positive → a < b
-	jr	__sm_cmp_gt_p		; a positive, b negative → a > b
-
-__sm_cmp_same_sign:
-	; --- Save sign for magnitude comparison ---
-	ld	a, d
-	rlca			; rotate sign bit into carry, then bit 0
-	and	#1		; A = 1 if negative, 0 if positive
-	push	af		; save sign; SP -= 2
-	; Stack offsets now: +2=E_sav, +3=D_sav, +4=ret_lo, +5=ret_hi
-	;                    +6=b_C, +7=b_B, +8=b_E, +9=b_D
-
-	; --- Magnitude comparison (byte by byte, big-endian) ---
-	; Byte 3 (highest): |a_D| vs |b_D|
-	ld	a, d
-	and	#0x7F
-	ld	d, a		; D = |a_D| (original D saved on stack)
-	ldhl	sp, #9		; HL = &b_D
-	ld	a, (hl)
-	and	#0x7F		; A = |b_D|
-	sub	d		; |b_D| - |a_D|
-	jr	c, __sm_cmp_a_gt_s
-	jr	nz, __sm_cmp_a_lt_s
-
-	; Byte 2: a_E vs b_E
-	ldhl	sp, #8		; HL = &b_E
-	ld	a, (hl)
-	sub	e		; b_E - a_E
-	jr	c, __sm_cmp_a_gt_s
-	jr	nz, __sm_cmp_a_lt_s
-
-	; Byte 1: a_B vs b_B
-	ldhl	sp, #7		; HL = &b_B
-	ld	a, (hl)
-	sub	b		; b_B - a_B
-	jr	c, __sm_cmp_a_gt_s
-	jr	nz, __sm_cmp_a_lt_s
-
-	; Byte 0 (lowest): a_C vs b_C
-	ldhl	sp, #6		; HL = &b_C
-	ld	a, (hl)
-	sub	c		; b_C - a_C
-	jr	c, __sm_cmp_a_gt_s
-	jr	nz, __sm_cmp_a_lt_s
-
-	; All bytes equal
-	pop	af		; discard sign
-	jr	__sm_cmp_eq_p
-
-__sm_cmp_a_gt_s:
-	; |a| > |b|. If positive → a > b. If negative → a < b.
-	pop	af		; A = sign (1=neg, 0=pos)
-	or	a
-	jr	nz, __sm_cmp_lt_p
-	jr	__sm_cmp_gt_p
-
-__sm_cmp_a_lt_s:
-	; |a| < |b|. If positive → a < b. If negative → a > b.
-	pop	af
-	or	a
-	jr	nz, __sm_cmp_gt_p
-	jr	__sm_cmp_lt_p
-
-__sm_cmp_lt_p:
-	pop	de		; restore saved DE
-	ld	bc, #-1		; 0xFFFF
-	pop	hl		; return address
-	add	sp, #4		; callee-cleanup: skip 4 bytes of stack args
-	jp	(hl)
-__sm_cmp_eq_p:
-	pop	de
-	ld	bc, #0
-	pop	hl
-	add	sp, #4
-	jp	(hl)
-__sm_cmp_gt_p:
-	pop	de
-	ld	bc, #1
-	pop	hl
-	add	sp, #4
-	jp	(hl)
-
-;===------------------------------------------------------------------------===;
-; ___gtsf2 / ___gesf2 - Float comparison (GT/GE variant)
-;
-; Same as ___cmpsf2 but returns -1 for NaN (so > 0 / >= 0 checks fail).
-; GCC convention: __gtsf2/__gesf2 must return <= 0 for unordered (NaN).
-;
-; Input:  DEBC = a, stack = b
-; Output: BC = -1 if a<b or NaN, 0 if a==b, +1 if a>b
-;===------------------------------------------------------------------------===;
-
-___gtsf2:
-___gesf2:
-	push	de		; save D for sign check; SP -= 2
-	; Stack: SP+0=E, SP+1=D, SP+2=ret_lo, SP+3=ret_hi
-	;        SP+4=b_C, SP+5=b_B, SP+6=b_E, SP+7=b_D
-
-	; --- NaN check: a ---
-	ld	a, d
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_cmpgt_nan_a_no
-	bit	7, e
-	jr	z, __sm_cmpgt_nan_a_no
-	ld	a, e
-	and	#0x7F
-	or	b
-	or	c
-	jr	nz, __sm_cmpgt_nan_lt	; a is NaN → return -1
-__sm_cmpgt_nan_a_no:
-
-	; --- NaN check: b ---
-	ldhl	sp, #7		; HL = &b_D
-	ld	a, (hl)
-	and	#0x7F
-	cp	#0x7F
-	jp	nz, __sm_cmp_begin
-	ldhl	sp, #6		; HL = &b_E
-	ld	a, (hl)
-	bit	7, a
-	jp	z, __sm_cmp_begin
-	and	#0x7F
-	jr	nz, __sm_cmpgt_nan_lt	; b is NaN → return -1
-	ldhl	sp, #5		; HL = &b_B
-	ld	a, (hl)
-	or	a
-	jr	nz, __sm_cmpgt_nan_lt
-	ldhl	sp, #4		; HL = &b_C
-	ld	a, (hl)
-	or	a
-	jr	nz, __sm_cmpgt_nan_lt
-	jp	__sm_cmp_begin		; not NaN (exp=255, mant=0 → Inf)
-
-__sm_cmpgt_nan_lt:
-	pop	de
-	ld	bc, #-1
-	pop	hl		; return address
-	add	sp, #4		; callee-cleanup: skip 4 bytes of stack args
-	jp	(hl)
+    ldhl    sp, #5
+    ld      a, d
+    or      #0x80
+    inc     a
+    jr      z, ___cmpsf2_special
+    ld      a, (hl)
+    or      #0x80
+    inc     a
+    jr      nz, ___cmpsf2_ordered
+___cmpsf2_special:
+    call    ___cmpsf2_isnan
+    jr      nc, ___cmpsf2_ordered
+    ld      bc, #1
+    jr      ___cmpsf2_return
+___cmpsf2_ordered:
+    ; HL = the top byte of b
+    ld      a, d
+    xor     (hl)
+    add     a, a
+    jr      c, ___cmpsf2_signs_differ
+    ld      a, d
+    cp      (hl)
+    jr      nz, ___cmpsf2_differ
+    dec     hl
+    ld      a, e
+    cp      (hl)
+    jr      nz, ___cmpsf2_differ
+    dec     hl
+    ld      a, b
+    cp      (hl)
+    jr      nz, ___cmpsf2_differ
+    dec     hl
+    ld      a, c
+    cp      (hl)
+    jr      z, ___cmpsf2_equal
+___cmpsf2_differ:
+    ; Carry means |a| < |b|, which a negative sign reverses.
+    rra
+    xor     d
+___cmpsf2_sign:
+    ; BC = -1 if bit 7 of A is set, 1 otherwise
+    add     a, a
+    sbc     a, a
+    ld      b, a
+    or      #1
+    ld      c, a
+___cmpsf2_return:
+    pop     hl
+    add     sp, #4
+    jp      (hl)
+___cmpsf2_signs_differ:
+    ld      a, d
+    add     a, a
+    or      e
+    or      b
+    or      c
+    ld      a, d
+    jr      nz, ___cmpsf2_sign
+    ld      a, (hl-)        ; a is zero, so test b
+    add     a, a
+    or      (hl)
+    dec     hl
+    or      (hl)
+    dec     hl
+    or      (hl)
+    ld      a, d
+    jr      nz, ___cmpsf2_sign
+___cmpsf2_equal:
+    ld      bc, #0
+    jr      ___cmpsf2_return
+; Set carry if DEBC or the float at SP+4 is NaN, and point HL at its top byte.
+; Only A, HL and the flags change.
+___cmpsf2_isnan:
+    ld      a, d
+    or      #0x80
+    inc     a
+    jr      nz, ___cmpsf2_isnan_b
+    ; Carry if E:B:C > 0x80:00:00
+    sub     c
+    ld      a, #0
+    sbc     a, b
+    ld      a, #0x80
+    sbc     a, e
+    ret     c
+___cmpsf2_isnan_b:
+    ldhl    sp, #7
+    ld      a, (hl)
+    or      #0x80
+    inc     a
+    ret     nz
+    ldhl    sp, #4
+    sub     (hl)
+    inc     hl
+    ld      a, #0
+    sbc     a, (hl)
+    inc     hl
+    ld      a, #0x80
+    sbc     a, (hl)
+    inc     hl
+    ret

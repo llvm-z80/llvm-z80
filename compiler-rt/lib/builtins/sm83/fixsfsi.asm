@@ -1,246 +1,130 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___fixsfsi
-	.globl ___fixunssfsi
-
+    .area   _CODE
+    .globl  ___fixsfsi
+    .globl  ___fixunssfsi
 ;===------------------------------------------------------------------------===;
-; ___fixsfsi - Convert float to signed int32
-;
-; Input:  DEBC = float (D=sign+exp_hi, E=exp_lo+mant_hi, B=mant_mid, C=mant_lo)
-; Output: DEBC = signed int32 (D=MSB, C=LSB)
-;
-; Algorithm:
-;   1. Extract sign, exponent, mantissa
-;   2. If exp < 127 (|value| < 1.0) → return 0
-;   3. If exp >= 158 → overflow (clamp to INT32_MAX/MIN)
-;   4. Set implicit bit, mantissa = 0:E:B:C (24-bit)
-;   5. shift = exp - 150: positive → left shift, negative → right shift
-;   6. Apply sign (negate if negative)
+;@ int32_t __fixsfsi(float a)
+;@     ensures
+;@         a != a ? result == 0
+;@         : a >= 0x1p31f ? result == INT32_MAX
+;@         : a < -0x1p31f ? result == INT32_MIN
+;@         : result == (int32_t)a;
+;@     tests
+;@         exhaustive;
 ;===------------------------------------------------------------------------===;
-
 ___fixsfsi:
-	; --- NaN check: exp=255 and mantissa!=0 → return 0 ---
-	ld	a, d
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_fsi_not_nan
-	bit	7, e
-	jr	z, __sm_fsi_not_nan
-	; exp bits = 0xFF, check mantissa
-	ld	a, e
-	and	#0x7F
-	or	b
-	or	c
-	jr	nz, __sm_fsi_zero_nr	; NaN → return 0
-__sm_fsi_not_nan:
-
-	; Extract sign
-	ld	a, d
-	and	#0x80
-	push	af		; save sign on stack
-
-	; Extract exponent: D[6:0]<<1 | E[7]
-	ld	a, d
-	add	a, a		; A = exp[7:1] << 1
-	ld	h, a
-	ld	a, e
-	rlca
-	and	#1
-	or	h		; A = full exponent
-	; A = exponent
-	or	a
-	jr	z, __sm_fsi_zero	; exp=0 → ±0 or denormal
-
-	; Check if |value| < 1.0 (exp < 127)
-	cp	#127
-	jr	c, __sm_fsi_zero
-
-	; Check overflow: exp >= 158
-	cp	#158
-	jr	nc, __sm_fsi_overflow
-
-	; Save exponent in H (HL not needed for stack access here)
-	ld	h, a
-
-	; Set implicit bit: E |= 0x80, D = 0
-	ld	a, e
-	or	#0x80
-	ld	e, a
-	ld	d, #0		; D:E:B:C = 0:(E|0x80):B:C
-
-	; Calculate shift: exp - 150
-	ld	a, h		; A = exponent
-	sub	#150		; A = exp - 150 (signed)
-	jr	z, __sm_fsi_sign	; no shift needed
-	jr	c, __sm_fsi_rshift
-
-	; Left shift: A = shift amount (1..7)
-	ld	h, a
-__sm_fsi_lsh_lp:
-	sla	c
-	rl	b
-	rl	e
-	rl	d
-	dec	h
-	jr	nz, __sm_fsi_lsh_lp
-	jr	__sm_fsi_sign
-
-__sm_fsi_rshift:
-	; Right shift: negate A to get count (NEG = CPL+INC)
-	cpl
-	inc	a		; A = shift amount (1..23)
-	ld	h, a
-__sm_fsi_rsh_lp:
-	srl	d
-	rr	e
-	rr	b
-	rr	c
-	dec	h
-	jr	nz, __sm_fsi_rsh_lp
-
-__sm_fsi_sign:
-	; Apply sign
-	pop	af		; restore sign
-	and	#0x80
-	ret	z		; positive, done
-
-	; Negate DEBC (two's complement)
-	ld	a, c
-	cpl
-	ld	c, a
-	ld	a, b
-	cpl
-	ld	b, a
-	ld	a, e
-	cpl
-	ld	e, a
-	ld	a, d
-	cpl
-	ld	d, a
-	inc	c
-	ret	nz
-	inc	b
-	ret	nz
-	inc	e
-	ret	nz
-	inc	d
-	ret
-
-__sm_fsi_zero:
-	pop	af		; discard saved sign
-__sm_fsi_zero_nr:
-	ld	bc, #0
-	ld	d, b
-	ld	e, c
-	ret
-
-__sm_fsi_overflow:
-	pop	af
-	and	#0x80
-	jr	nz, __sm_fsi_ovf_neg
-	; Positive overflow → INT32_MAX
-	ld	de, #0x7FFF
-	ld	bc, #0xFFFF
-	ret
-__sm_fsi_ovf_neg:
-	; Negative overflow → INT32_MIN
-	ld	de, #0x8000
-	ld	bc, #0x0000
-	ret
-
+    bit     7, d
+    jr      nz, ___fixsfsi_neg
+    call    ___fixunssfsi
+    bit     7, d
+    ret     z
+    ; 2^31 or more
+    ld      bc, #0xFFFF
+    ld      de, #0x7FFF
+    ret
+___fixsfsi_neg:
+    res     7, d
+    call    ___fixunssfsi
+    bit     7, d
+    jr      z, ___fixsfsi_negate
+    ld      de, #0x8000
+    ld      b, e
+    ld      c, e
+    ret
+___fixsfsi_negate:
+    xor     a
+    sub     c
+    ld      c, a
+    ld      a, #0
+    sbc     a, b
+    ld      b, a
+    ld      a, #0
+    sbc     a, e
+    ld      e, a
+    sbc     a, a
+    sub     d
+    ld      d, a
+    ret
 ;===------------------------------------------------------------------------===;
-; ___fixunssfsi - Convert float to unsigned int32
-;
-; Input:  DEBC = float
-; Output: DEBC = unsigned int32
-;
-; Same as ___fixsfsi but:
-;   - Negative input → return 0
-;   - No sign handling
-;   - Overflow at exp >= 159
+;@ uint32_t __fixunssfsi(float a)
+;@     ensures
+;@         a != a || a <= 0 ? result == 0
+;@         : a >= 0x1p32f ? result == UINT32_MAX
+;@         : result == (uint32_t)a;
+;@     tests
+;@         exhaustive;
 ;===------------------------------------------------------------------------===;
 ___fixunssfsi:
-	; --- NaN check ---
-	ld	a, d
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __sm_fusi_not_nan
-	bit	7, e
-	jr	z, __sm_fusi_not_nan
-	ld	a, e
-	and	#0x7F
-	or	b
-	or	c
-	jr	nz, __sm_fusi_zero	; NaN → return 0
-__sm_fusi_not_nan:
-
-	; Check sign: negative → return 0
-	bit	7, d
-	jr	nz, __sm_fusi_zero
-
-	; Extract exponent
-	ld	a, d
-	add	a, a
-	ld	h, a
-	ld	a, e
-	rlca
-	and	#1
-	or	h		; A = exponent
-	or	a
-	jr	z, __sm_fusi_zero	; exp=0 → ±0 or denormal
-
-	cp	#127
-	jr	c, __sm_fusi_zero	; |value| < 1.0
-
-	; Check overflow: exp >= 159
-	cp	#159
-	jr	nc, __sm_fusi_overflow
-
-	ld	h, a		; H = exponent
-
-	; Set implicit bit
-	ld	a, e
-	or	#0x80
-	ld	e, a
-	ld	d, #0		; D:E:B:C = 0:(E|0x80):B:C
-
-	ld	a, h		; A = exponent
-	sub	#150
-	jr	z, __sm_fusi_done
-	jr	c, __sm_fusi_rsh
-
-	; Left shift
-	ld	h, a
-__sm_fusi_lsh_lp:
-	sla	c
-	rl	b
-	rl	e
-	rl	d
-	dec	h
-	jr	nz, __sm_fusi_lsh_lp
-	ret
-
-__sm_fusi_rsh:
-	cpl
-	inc	a		; NEG
-	ld	h, a
-__sm_fusi_rsh_lp:
-	srl	d
-	rr	e
-	rr	b
-	rr	c
-	dec	h
-	jr	nz, __sm_fusi_rsh_lp
-__sm_fusi_done:
-	ret
-
-__sm_fusi_zero:
-	ld	bc, #0
-	ld	d, b
-	ld	e, c
-	ret
-
-__sm_fusi_overflow:
-	ld	de, #0xFFFF
-	ld	bc, #0xFFFF
-	ret
+    ld      a, e
+    add     a, a
+    ld      a, d
+    adc     a, a
+    jr      c, ___fixunssfsi_zero       ; negative
+    ld      l, a                        ; exponent
+    ld      a, #158
+    sub     l
+    jr      c, ___fixunssfsi_large
+    cp      #32
+    jr      nc, ___fixunssfsi_zero
+    ; Shift the significand, at the top of D:E:B:C, right by A bits.
+    ld      d, e
+    set     7, d            ; implicit bit
+    ld      e, b
+    ld      b, c
+    ld      c, #0
+___fixunssfsi_byte:
+    sub     #8
+    jr      c, ___fixunssfsi_bits
+    ld      c, b
+    ld      b, e
+    ld      e, d
+    ld      d, #0
+    jr      ___fixunssfsi_byte
+___fixunssfsi_bits:
+    cp      #-3
+    jr      nc, ___fixunssfsi_left
+    add     a, #8
+    ret     z
+___fixunssfsi_bit:
+    srl     d
+    rr      e
+    rr      b
+    rr      c
+    dec     a
+    jr      nz, ___fixunssfsi_bit
+    ret
+___fixunssfsi_left:
+    ; For 5 bits or more, move one byte down and shift left.
+    ld      l, a
+    ld      a, c
+    ld      c, b
+    ld      b, e
+    ld      e, d
+    ld      d, #0
+___fixunssfsi_left_bit:
+    add     a, a
+    rl      c
+    rl      b
+    rl      e
+    rl      d
+    inc     l
+    jr      nz, ___fixunssfsi_left_bit
+    ret
+___fixunssfsi_large:
+    inc     l
+    ld      a, #0xFF
+    jr      nz, ___fixunssfsi_fill
+    ld      a, e
+    add     a, a
+    or      b
+    or      c
+    ld      a, #0xFF
+    jr      z, ___fixunssfsi_fill       ; infinity
+___fixunssfsi_zero:
+    xor     a
+___fixunssfsi_fill:
+    ld      b, a
+    ld      c, a
+    ld      d, a
+    ld      e, a
+    ret

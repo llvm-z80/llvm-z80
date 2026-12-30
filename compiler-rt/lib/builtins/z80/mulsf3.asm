@@ -1,504 +1,399 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl ___mulsf3
-
+    .area   _CODE
+    .globl  ___mulsf3
 ;===------------------------------------------------------------------------===;
-; ___mulsf3 - Float multiplication (IEEE 754 compliant)
-;
-; Input:  HLDE = a, stack = b
-; Output: HLDE = a * b
-;
-; Local stack frame:
-;   -1(ix):  a_H    -2(ix): a_L    -3(ix): a_D    -4(ix): a_E
-;   -5(ix):  result_sign
-;   -6(ix):  exp_a
-;   -7(ix):  exp_b
-;   -8(ix):  a_mant_hi    -9(ix): a_mant_mid    -10(ix): a_mant_lo
-;   -11(ix)...-16(ix): product (6 bytes, MSB at -11)
+;@ float __mulsf3(float a, float b)
+;@     ensures
+;@         same(result, a * b);
+;@         !__builtin_issignaling(result);
+;@     tests
+;@         samples 100000000;
 ;===------------------------------------------------------------------------===;
 ___mulsf3:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	push	hl		; -1(ix) h, -2(ix) l: nothing is stored below SP,
-	push	de		; an interrupt would overwrite it
-	ld	hl, #-12
-	add	hl, sp
-	ld	sp, hl
-
-	; Result sign
-	ld	a, -1(ix)
-	xor	7(ix)
-	and	#0x80
-	ld	-5(ix), a
-
-	; --- Special cases ---
-	; Check a for NaN/Inf
-	ld	a, -1(ix)
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __mul_a_ok
-	bit	7, -2(ix)
-	jr	z, __mul_a_ok
-	ld	a, -2(ix)
-	and	#0x7F
-	or	-3(ix)
-	or	-4(ix)
-	jp	nz, __mul_nan
-	; a is Inf: inf*0=NaN, inf*x=inf
-	ld	a, 7(ix)
-	and	#0x7F
-	or	6(ix)
-	or	5(ix)
-	or	4(ix)
-	jp	z, __mul_nan
-	jp	__mul_inf
-__mul_a_ok:
-	; Check b for NaN/Inf
-	ld	a, 7(ix)
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __mul_b_ok
-	bit	7, 6(ix)
-	jr	z, __mul_b_ok
-	ld	a, 6(ix)
-	and	#0x7F
-	or	5(ix)
-	or	4(ix)
-	jp	nz, __mul_nan
-	; b is Inf
-	ld	a, -1(ix)
-	and	#0x7F
-	or	-2(ix)
-	or	-3(ix)
-	or	-4(ix)
-	jp	z, __mul_nan
-	jp	__mul_inf
-__mul_b_ok:
-	; Check for zero
-	ld	a, -1(ix)
-	and	#0x7F
-	or	-2(ix)
-	or	-3(ix)
-	or	-4(ix)
-	jp	z, __mul_zero
-	ld	a, 7(ix)
-	and	#0x7F
-	or	6(ix)
-	or	5(ix)
-	or	4(ix)
-	jp	z, __mul_zero
-
-	; --- Unpack a ---
-	ld	a, -1(ix)
-	add	a, a
-	ld	b, a
-	ld	a, -2(ix)
-	rlca
-	and	#1
-	or	b		; A = exp_a
-	ld	c, a		; save in C
-	or	a
-	jr	nz, __mul_a_nrm
-	; Denormal
-	ld	a, -2(ix)
-	and	#0x7F
-	ld	-8(ix), a
-	ld	c, #1
-	jr	__mul_a_up
-__mul_a_nrm:
-	ld	a, -2(ix)
-	or	#0x80
-	ld	-8(ix), a
-__mul_a_up:
-	ld	a, -3(ix)
-	ld	-9(ix), a
-	ld	a, -4(ix)
-	ld	-10(ix), a
-	ld	-6(ix), c	; exp_a
-
-	; --- Unpack b (into L:D:E as multiplier) ---
-	ld	a, 7(ix)
-	add	a, a
-	ld	b, a
-	ld	a, 6(ix)
-	rlca
-	and	#1
-	or	b		; A = exp_b
-	ld	c, a		; save
-	or	a
-	jr	nz, __mul_b_nrm
-	ld	a, 6(ix)
-	and	#0x7F
-	ld	l, a
-	ld	c, #1
-	jr	__mul_b_up
-__mul_b_nrm:
-	ld	a, 6(ix)
-	or	#0x80
-	ld	l, a
-__mul_b_up:
-	ld	d, 5(ix)
-	ld	e, 4(ix)
-	ld	-7(ix), c	; exp_b
-
-	; --- 24x24 multiply -> 48-bit product, in registers ---
-	; Product high half in A:H:L, multiplicand in C:D:E. The multiplier is
-	; taken one byte at a time in B: each step adds the multiplicand when
-	; the low bit of B is set and shifts carry:A:H:L:B right, so after 8
-	; steps B holds that byte of the low half of the product.
-	; Product: -11..-16(ix), high to low.
-	ld	-14(ix), l	; multiplier bytes, low one first
-	ld	-15(ix), d
-	ld	-16(ix), e
-	ld	c, -8(ix)	; multiplicand
-	ld	d, -9(ix)
-	ld	e, -10(ix)
-	xor	a
-	ld	h, a
-	ld	l, a
-	ld	b, -16(ix)
-	call	__mul_byte
-	ld	-16(ix), b	; product[7:0]
-	ld	b, -15(ix)
-	call	__mul_byte
-	ld	-15(ix), b	; product[15:8]
-	ld	b, -14(ix)
-	call	__mul_byte
-	ld	-14(ix), b	; product[23:16]
-	ld	-11(ix), a	; product[47:24]
-	ld	-12(ix), h
-	ld	-13(ix), l
-	ld	b, #0
-
-	; --- Calculate exponent ---
-	; result_exp = exp_a + exp_b - 127
-	ld	a, -6(ix)
-	add	a, -7(ix)
-	ld	l, a
-	ld	h, #0
-	jr	nc, __mul_exp_nc
-	inc	h
-__mul_exp_nc:
-	ld	de, #127
-	or	a
-	sbc	hl, de		; HL = exp_a + exp_b - 127
-	bit	7, h
-	jr	nz, __mul_exp_neg
-	; Non-negative: check overflow
-	ld	a, h
-	or	a
-	jp	nz, __mul_inf	; > 255
-	ld	a, l
-	cp	#255
-	jp	nc, __mul_inf
-	or	a
-	jr	z, __mul_exp_denorm
-	ld	-6(ix), a	; store exp (1..254)
-	jr	__mul_norm_start
-__mul_exp_denorm:
-	; exp = 0: set denorm flag in sign byte, store exp=1
-	ld	a, -5(ix)
-	or	#0x41		; bit 6 (denorm flag) + base_shift=1
-	ld	-5(ix), a
-	ld	a, #1
-	ld	-6(ix), a
-	jr	__mul_norm_start
-__mul_exp_neg:
-	; Negative exponent: check if salvageable for subnormal
-	ld	a, h
-	inc	a
-	jp	nz, __mul_zero	; H != 0xFF → exp < -256 → zero
-	ld	a, l
-	cp	#0xE9
-	jp	c, __mul_zero	; exp < -23 → zero
-	; base_shift = 1 - L (2..24)
-	ld	a, #1
-	sub	l
-	ld	c, a		; C = base_shift
-	ld	a, -5(ix)
-	or	#0x40		; set denorm flag
-	or	c		; OR in base_shift
-	ld	-5(ix), a
-	ld	a, #1
-	ld	-6(ix), a	; store exp=1
-__mul_norm_start:
-
-	; --- Normalize product ---
-	; Product in -11..-16(ix). Upper 3 bytes L:D:E = P >> 24.
-	ld	l, -11(ix)
-	ld	d, -12(ix)
-	ld	e, -13(ix)
-	; exp = exp_a + exp_b - 127.
-	; If MSB at bit 47 (L[7]): exp_result = exp + 1, mantissa = L:D:E as-is
-	; If MSB at bit 46 (L[6]): exp_result = exp, shift left 1 to put at L[7]
-
-	bit	7, l
-	jr	z, __mul_no_pshift
-	; Product has MSB at bit 47: L[7]=1, mantissa already positioned
-	; Just increment exponent
-	inc	-6(ix)
-	ld	a, -6(ix)
-	cp	#255
-	jp	z, __mul_inf
-	jr	__mul_round
-
-__mul_no_pshift:
-	; MSB not at bit 47. Check bit 46 (L[6]).
-	bit	6, l
-	jr	nz, __mul_shift1
-	; Product < 1.0 (denormal inputs): normalize loop
-	; Each shift left compensated by exponent decrement
-__mul_nlp:
-	ld	a, -6(ix)
-	cp	#2
-	jr	c, __mul_denorm_res
-	sla	-16(ix)
-	rl	-15(ix)
-	rl	-14(ix)
-	rl	e
-	rl	d
-	rl	l
-	dec	-6(ix)
-	bit	6, l
-	jr	z, __mul_nlp
-
-__mul_shift1:
-	; MSB at bit 46 (L[6]). Shift left 1 to position implicit bit at L[7].
-	; No exponent adjustment needed (exp = exp_a + exp_b - 127 is correct).
-	sla	-16(ix)
-	rl	-15(ix)
-	rl	-14(ix)
-	rl	e
-	rl	d
-	rl	l
-
-__mul_round:
-	; L:D:E = significand with L[7] = implicit 1
-	; Round using -14(ix) as round info
-	; R = -14(ix) bit 7, S = (-14 & 0x7F | -15 | -16) != 0, G = E[0]
-	ld	a, -14(ix)
-	bit	7, a
-	jr	z, __mul_no_rnd
-	and	#0x7F
-	or	-15(ix)
-	or	-16(ix)
-	jr	nz, __mul_rnd_up	; S != 0 → round up
-	bit	0, e
-	jr	z, __mul_no_rnd		; ties-to-even: G=0, don't round
-__mul_rnd_up:
-	inc	e
-	jr	nz, __mul_no_rnd
-	inc	d
-	jr	nz, __mul_no_rnd
-	inc	l
-	jr	nz, __mul_no_rnd
-	ld	l, #0x80
-	inc	-6(ix)
-	ld	a, -6(ix)
-	cp	#255
-	jp	z, __mul_inf
-__mul_no_rnd:
-	ld	a, -6(ix)
-	jr	__mul_pack
-
-__mul_denorm_res:
-	ld	a, -6(ix)	; load actual exponent (0 or 1)
-__mul_pack:
-	; A = exponent, L:D:E = significand, -5(ix) = sign
-	ld	c, a		; C = exp (temp save)
-	bit	6, -5(ix)	; check denorm flag
-	jr	nz, __mul_denorm_check
-	; No denorm flag: check if exp is 0
-	ld	a, c
-	or	a
-	jr	z, __mul_denorm_s1
-__mul_normal_pack:
-	; A = exponent (1-254)
-	ld	b, a
-	ld	a, l
-	and	#0x7F
-	bit	0, b
-	jr	z, __mul_pk0
-	or	#0x80
-__mul_pk0:
-	ld	l, a
-	ld	a, b
-	srl	a
-	ld	b, a		; save exp>>1
-	ld	a, -5(ix)
-	and	#0x80		; mask sign only
-	or	b
-	ld	h, a
-	jp	__mul_done
-__mul_denorm_s1:
-	; Simple denorm: shift=1
-	srl	l
-	rr	d
-	rr	e
-	ld	a, -5(ix)
-	and	#0x80
-	ld	h, a
-	jp	__mul_done
-__mul_denorm_check:
-	; Denorm flag set: compute actual_exp = exp - base_shift
-	ld	a, -5(ix)
-	and	#0x3F		; base_shift
-	ld	b, a		; B = base_shift
-	ld	a, c		; exp from C (saved)
-	sub	b		; A = actual_exp
-	bit	7, a
-	jr	nz, __mul_denorm_neg
-	or	a
-	jr	z, __mul_denorm_zero
-	; actual_exp > 0: normal after all
-	jr	__mul_normal_pack
-__mul_denorm_neg:
-	; actual_exp < 0: shift = 1 - actual_exp
-	ld	b, a
-	ld	a, #1
-	sub	b
-	jr	__mul_denorm_shift
-__mul_denorm_zero:
-	ld	a, #1
-__mul_denorm_shift:
-	ld	b, a		; B = shift count
-__mul_denorm_lp:
-	srl	l
-	rr	d
-	rr	e
-	dec	b
-	jr	nz, __mul_denorm_lp
-	; Pack as subnormal (exp=0)
-	ld	a, -5(ix)
-	and	#0x80		; sign only
-	ld	h, a
-__mul_done:
-	ld	sp, ix
-	pop	ix
-	pop	bc		; return address (BC safe: not in HLDE return)
-	inc	sp
-	inc	sp
-	inc	sp
-	inc	sp		; callee-cleanup: skip 4 bytes of stack args
-	push	bc
-	ret
-__mul_nan:
-	ld	hl, #0x7FC0
-	ld	de, #0
-	jr	__mul_done
-__mul_inf:
-	ld	a, -5(ix)
-	or	#0x7F
-	ld	h, a
-	ld	l, #0x80
-	ld	d, #0
-	ld	e, #0
-	jr	__mul_done
-__mul_zero:
-	ld	a, -5(ix)
-	ld	h, a
-	ld	l, #0
-	ld	d, l
-	ld	e, l
-	jr	__mul_done
-
-; __mul_byte: 8 steps of the multiply (see above)
-__mul_byte:
-	bit	0, b
-	jr	z, __mb_n0
-	add	hl, de
-	adc	a, c
-	jr	__mb_s0
-__mb_n0:
-	or	a
-__mb_s0:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n1
-	add	hl, de
-	adc	a, c
-	jr	__mb_s1
-__mb_n1:
-	or	a
-__mb_s1:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n2
-	add	hl, de
-	adc	a, c
-	jr	__mb_s2
-__mb_n2:
-	or	a
-__mb_s2:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n3
-	add	hl, de
-	adc	a, c
-	jr	__mb_s3
-__mb_n3:
-	or	a
-__mb_s3:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n4
-	add	hl, de
-	adc	a, c
-	jr	__mb_s4
-__mb_n4:
-	or	a
-__mb_s4:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n5
-	add	hl, de
-	adc	a, c
-	jr	__mb_s5
-__mb_n5:
-	or	a
-__mb_s5:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n6
-	add	hl, de
-	adc	a, c
-	jr	__mb_s6
-__mb_n6:
-	or	a
-__mb_s6:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	bit	0, b
-	jr	z, __mb_n7
-	add	hl, de
-	adc	a, c
-	jr	__mb_s7
-__mb_n7:
-	or	a
-__mb_s7:
-	rra
-	rr	h
-	rr	l
-	rr	b
-	ret
+    pop     iy              ; return address
+    pop     bc
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a            ; exponent of a, carry = its sign
+    ex      (sp), hl
+    push    de              ; the stack = a, HL:BC = b
+    ld      d, a
+    ld      a, #0
+    rra
+    xor     h
+    ld      e, a            ; bit 7 = sign of the result
+    ld      a, d
+    dec     a
+    cp      #254
+    jp      nc, ___mulsf3_special
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a            ; exponent of b
+    dec     a
+    cp      #254
+    jp      nc, ___mulsf3_special
+    inc     a
+    add     a, d
+    ld      d, a
+___mulsf3_multiply:
+    ; Sum of the exponents = D, plus 256 if carry is set
+    rr      e
+    ; Push it and the two upper bytes of a. C:D:E = b, B = low byte of a.
+    ld      a, l
+    pop     hl
+    ex      de, hl
+    ex      (sp), hl
+    ld      h, d
+    set     7, l            ; implicit bit
+    push    hl
+    ld      h, e
+    ld      d, b
+    ld      e, c
+    ld      c, a
+    set     7, c            ; implicit bit
+    ld      b, h
+    xor     a
+    ld      h, a
+    ld      l, a
+    call    ___mulsf3_byte
+    ; Swap the low product byte for the next byte of a.
+    ex      (sp), hl
+    push    af
+    ld      a, b
+    ld      b, h
+    ld      h, a
+    pop     af
+    ex      (sp), hl
+    call    ___mulsf3_byte
+    ex      (sp), hl
+    push    af
+    ld      a, b
+    ld      b, l
+    ld      l, a
+    pop     af
+    ex      (sp), hl
+    call    ___mulsf3_byte
+    ; Shift the product A:H:L:B left until its leading 1 falls out.
+    ld      c, #131
+___mulsf3_normalize:
+    dec     c
+    sla     b
+    adc     hl, hl
+    rla
+    jr      nc, ___mulsf3_normalize
+    ; Product = 1.LDE, with the round bit in bit 0 of E and sticky bits in H
+    ex      de, hl
+    ld      l, a
+    ld      a, b
+    ld      h, c
+    pop     bc
+    or      b
+    or      c
+    ld      b, a
+    ld      a, h
+    ld      h, b
+    pop     bc
+    add     a, b
+    ld      b, a            ; exponent of the result, if in range
+    sbc     a, a
+    xor     c
+    jp      p, ___mulsf3_range
+    ld      a, b
+    dec     a
+    cp      #254
+    jr      nc, ___mulsf3_edge
+___mulsf3_round:
+    ; On a tie, clear the round bit if the bit above it is even.
+    ld      a, h
+    or      a
+    jr      nz, ___mulsf3_pack
+    bit     1, e
+    jr      nz, ___mulsf3_pack
+    res     0, e
+___mulsf3_pack:
+    ; B = exponent, bit 6 of C = sign.
+    ld      a, c
+    add     a, a
+    add     a, a
+    ld      a, b
+    rra
+    ld      h, a
+    rr      l
+    rr      d
+    rr      e
+    jr      nc, ___mulsf3_done
+    inc     e
+    jr      nz, ___mulsf3_done
+    inc     d
+    jr      nz, ___mulsf3_done
+    inc     hl
+___mulsf3_done:
+    jp      (iy)
+___mulsf3_edge:
+    inc     a
+    jr      z, ___mulsf3_subnormal
+    jr      ___mulsf3_overflow
+___mulsf3_range:
+    bit     7, c
+    jr      z, ___mulsf3_subnormal
+___mulsf3_overflow:
+    ld      a, c
+    add     a, a
+    jr      ___mulsf3_infinity_sign
+___mulsf3_subnormal:
+    ; Shift right by 1 - B bits and collect the lost bits in H.
+    ld      a, #1
+    sub     b
+    cp      #25
+    jr      nc, ___mulsf3_underflow
+    ld      b, a
+    scf
+___mulsf3_down:
+    rr      l
+    rr      d
+    rr      e
+    jr      nc, ___mulsf3_down_exact
+    set     0, h
+___mulsf3_down_exact:
+    or      a
+    djnz    ___mulsf3_down
+    jr      ___mulsf3_round
+___mulsf3_underflow:
+    ld      a, c
+    add     a, a
+    jp      ___mulsf3_zero_sign
+___mulsf3_special:
+    pop     de
+    ; HL:BC = b and (SP):DE = a
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a
+    inc     a
+    jr      nz, ___mulsf3_b_finite
+    ld      a, l
+    add     a, a
+    or      b
+    or      c
+    jr      nz, ___mulsf3_nan
+    ex      (sp), hl
+    ld      a, h
+    add     a, a
+    or      l
+    or      d
+    or      e
+    jr      z, ___mulsf3_nan    ; 0 * infinity
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a
+    inc     a
+    jr      nz, ___mulsf3_infinity
+    jr      ___mulsf3_a_special
+___mulsf3_nan:
+    pop     bc
+    ld      hl, #0x7FC0
+    jr      ___mulsf3_low_zero
+___mulsf3_b_finite:
+    ex      (sp), hl
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a
+    inc     a
+    jr      nz, ___mulsf3_a_finite
+    ex      (sp), hl
+    ld      a, h
+    add     a, a
+    or      l
+    or      b
+    or      c
+    ex      (sp), hl
+    jr      z, ___mulsf3_nan    ; infinity * 0
+___mulsf3_a_special:
+    ld      a, l
+    add     a, a
+    or      d
+    or      e
+    jr      nz, ___mulsf3_nan
+___mulsf3_infinity:
+    pop     bc
+    ld      a, h
+    xor     b
+___mulsf3_infinity_sign:
+    or      #0x7F
+    ld      h, a
+    ld      l, #0x80
+    jr      ___mulsf3_low_zero
+___mulsf3_a_finite:
+    dec     a
+    jr      z, ___mulsf3_a_subnormal
+    set     7, l
+    dec     a
+___mulsf3_a_subnormal:
+    inc     a                   ; the exponent of a subnormal counts as 1
+    ex      (sp), hl
+    push    de
+    ld      e, a
+    ld      d, #0
+    ; HL:BC = b and the stack = a, with its implicit bit
+    ld      a, h
+    add     a, a
+    or      l
+    or      b
+    or      c
+    jr      z, ___mulsf3_b_zero
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a
+    jr      z, ___mulsf3_b_subnormal
+    add     a, e
+    ld      e, a
+    ld      a, d
+    adc     a, a
+    ld      d, a
+    jr      ___mulsf3_b_ready
+___mulsf3_b_subnormal:
+    inc     de
+___mulsf3_b_up:
+    dec     de
+    sla     c
+    rl      b
+    rl      l
+    bit     7, l
+    jr      z, ___mulsf3_b_up
+___mulsf3_b_ready:
+    push    hl
+    ld      hl, #2
+    add     hl, sp
+    ld      a, (hl)
+    inc     hl
+    or      (hl)
+    inc     hl
+    or      (hl)
+    jr      z, ___mulsf3_a_zero
+___mulsf3_a_up:
+    bit     7, (hl)
+    jr      nz, ___mulsf3_a_ready
+    dec     de
+    dec     hl
+    dec     hl
+    sla     (hl)
+    inc     hl
+    rl      (hl)
+    inc     hl
+    rl      (hl)
+    jr      ___mulsf3_a_up
+___mulsf3_a_zero:
+    pop     hl
+___mulsf3_b_zero:
+    pop     de
+___mulsf3_zero:
+    pop     bc
+    ld      a, h
+    xor     b
+___mulsf3_zero_sign:
+    and     #0x80
+    ld      h, a
+    ld      l, #0
+___mulsf3_low_zero:
+    ld      de, #0
+    jp      (iy)
+___mulsf3_a_ready:
+    inc     hl
+    ld      a, (hl)
+    pop     hl
+    xor     h
+    ld      h, a            ; sign of the result
+    ; A negative sum of the exponents counts as 0.
+    inc     d
+    jr      nz, ___mulsf3_not_negative
+    ld      e, d
+    inc     d
+___mulsf3_not_negative:
+    dec     d
+    ld      a, d
+    rra
+    ld      d, e
+    ld      e, h
+    jp      ___mulsf3_multiply
+; Add B * C:D:E to A:H:L, then shift A:H:L:B right by 8 bits.
+___mulsf3_byte:
+    inc     b
+    dec     b
+    jr      z, ___mulsf3_byte_zero
+    srl     b
+    jr      nc, ___mulsf3_no_add0
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add0:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add1
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add1:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add2
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add2:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add3
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add3:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add4
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add4:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add5
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add5:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add6
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add6:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    jr      nc, ___mulsf3_no_add7
+    add     hl, de
+    adc     a, c
+___mulsf3_no_add7:
+    rra
+    rr      h
+    rr      l
+    rr      b
+    ret
+___mulsf3_byte_zero:
+    ld      b, l
+    ld      l, h
+    ld      h, a
+    xor     a
+    ret
