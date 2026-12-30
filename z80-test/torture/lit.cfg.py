@@ -2,7 +2,6 @@
 #
 # Parameters:
 #   run-skipped  run only the skipped tests and fail the passing tests
-#   verify       compile with -verify-machineinstrs
 
 import os
 import resource
@@ -26,7 +25,7 @@ config.name = "z80-torture " + "-".join(p for p in (cpu, opt, config.z80_variant
 config.test_format = torture.TortureTest()
 config.test_source_root = root
 config.test_exec_root = config.z80_torture_obj_root
-# execute/builtins/lib holds the library halves of the builtins tests.
+# execute/builtins/lib is the library half of the builtins tests.
 config.excludes = ["compat", "unsorted", "lib"]
 
 config.torture_clang = os.path.join(tools, "clang")
@@ -37,32 +36,20 @@ config.torture_include = os.path.join(here, "include")
 config.torture_manifest = torture.Manifest(os.path.join(here, "manifest.txt"))
 config.torture_run_skipped = lit_config.params.get("run-skipped") is not None
 config.torture_extra_flags = config.z80_clang_flags.split()
-if lit_config.params.get("verify") is not None:
-    config.torture_extra_flags += ["-mllvm", "-verify-machineinstrs"]
 
 if "Z80" not in config.targets_to_build.split(";"):
     config.unsupported = True
 elif not os.path.isdir(os.path.join(root, "execute")):
-    lit_config.note("%s: the gcc-torture submodule is not checked out" % config.name)
+    lit_config.warning("%s: the gcc-torture submodule is not checked out" % config.name)
     config.unsupported = True
-elif not os.path.exists(config.torture_clang) or not os.path.exists(
-    config.torture_z80_run
-):
+elif not all(map(os.path.exists, (config.torture_clang, config.torture_z80_run))):
     config.unsupported = True
 else:
     os.makedirs(config.test_exec_root, exist_ok=True)
     config.torture_crt0 = os.path.join(config.test_exec_root, "crt0.o")
-    subprocess.run(
-        [
-            config.torture_clang,
-            "--target=" + cpu,
-            "-c",
-            os.path.join(here, "crt0", cpu + ".asm"),
-            "-o",
-            config.torture_crt0,
-        ],
-        check=True,
-    )
+    crt0 = os.path.join(here, "crt0", cpu + ".asm")
+    cmd = [config.torture_clang, "--target=" + cpu, "-c", crt0]
+    subprocess.run(cmd + ["-o", config.torture_crt0], check=True)
     config.torture_flags = torture.accepted_flags(
         config.torture_clang, cpu, root, os.path.join(config.test_exec_root, "probe")
     )
