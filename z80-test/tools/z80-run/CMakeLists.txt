@@ -3,22 +3,22 @@ set(Z80_TICKS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/z88dk"
 set(ticks_dir "${Z80_TICKS_SOURCE_DIR}/src/ticks")
 
 if(NOT EXISTS "${ticks_dir}/ticks.c")
-  message(STATUS "z80-run: no z88dk checkout at ${Z80_TICKS_SOURCE_DIR}, "
-                 "so z80-run is not built")
+  message(WARNING "z80-run: no z88dk checkout at ${Z80_TICKS_SOURCE_DIR}, "
+                  "so z80-run is not built")
   return()
 endif()
 if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  message(STATUS "z80-run: the ticks sources need GCC or Clang, "
-                 "so z80-run is not built")
+  message(WARNING "z80-run: the ticks sources need GCC or Clang, "
+                  "so z80-run is not built")
   return()
 endif()
 find_path(Z80_UTHASH_INCLUDE_DIR uthash.h
   HINTS "${Z80_TICKS_SOURCE_DIR}/ext/uthash/src"
   DOC "Directory of uthash.h, for the ticks sources")
 if(NOT Z80_UTHASH_INCLUDE_DIR)
-  message(STATUS "z80-run: uthash.h not found, so z80-run is not built. "
-                 "Run 'git submodule update --init ext/uthash' in "
-                 "${Z80_TICKS_SOURCE_DIR}")
+  message(WARNING "z80-run: uthash.h not found, so z80-run is not built. "
+                  "Run 'git submodule update --init ext/uthash' in "
+                  "${Z80_TICKS_SOURCE_DIR}")
   return()
 endif()
 

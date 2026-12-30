@@ -3,34 +3,31 @@
 ```bash
 git submodule update --init --recursive --depth 1 z80-test/vendor
 cmake -G Ninja -S llvm -B build -C clang/cmake/caches/Z80.cmake \
+  -DLLVM_ENABLE_ASSERTIONS=ON \
   -DLLVM_EXTERNAL_PROJECTS=z80-test \
   -DLLVM_EXTERNAL_Z80_TEST_SOURCE_DIR=$PWD/z80-test
 ninja -C build check-z80
 ```
 
-End-to-end tests for LLVM-Z80 and the runner they use. The tests compile
-programs with this repository's Clang, link them, and run them on z80-run.
-`ninja check-z80` runs them together with the Z80 tests in `llvm/`, `clang/`
-and `lld/`.
+End-to-end tests for LLVM-Z80 and the runner they use.
 
 ## Running
 
-`check-z80` builds the tools the tests use and runs these suites:
+`check-z80` builds the required tools and runs these suites:
 
 | Suite | Contents |
 |-------|----------|
-| LLVM | `llvm/test/CodeGen/Z80`, `llvm/test/MC/Z80` |
-| Clang, lld | tests named `*z80*` or `*sm83*` in `clang/test/*/` and `lld/test/ELF/`, and `clang/test/Driver/mdouble.c` |
-| z80-tools | `tools/test/`, the tests of the tools in `tools/` |
+| LLVM, Clang, lld | Z80 and SM83 tests in `llvm/test`, `clang/test` and `lld/test` |
+| z80-tools | `tools/test/`, tests for z80-run |
 | z80-e2e | `e2e/`, once per configuration |
 | z80-torture | `vendor/gcc-torture`, once per configuration |
 
-SDCC is optional. With `sdasz80` and `sdldz80` (`sdasgb` and `sdldgb` for the
-SM83) on `PATH` and SDCC's library where Clang finds it, the SDCC-format
-configurations run, and with `sdcc` itself the `sdcc-abi` tests run too. Without
-them those tests are reported as unsupported.
+SDCC is optional. The SDCC-format configurations need SDCC's library, assembler
+and linker (`sdasz80` and `sdldz80`, or `sdasgb` and `sdldgb` for the SM83). The
+`sdcc-abi` tests also need `sdcc`. Tests with missing tools are reported as
+unsupported.
 
-One configuration or one test can be run on its own:
+To run a single configuration or a few tests:
 
 ```bash
 build/bin/llvm-lit build/tools/z80-test/e2e/z80-Os-elf
@@ -38,42 +35,15 @@ build/bin/llvm-lit build/tools/z80-test/torture/sm83-O2 --filter execute/pr
 LIT_FILTER=z80-torture ninja -C build check-z80
 ```
 
-The configurations of `check-z80` come from these CMake cache variables:
-
-| Variable | Default |
-|----------|---------|
-| `Z80_E2E_CPUS` | `z80;sm83` |
-| `Z80_E2E_OPT_LEVELS` | `O0;O1;O2;O3;Os;Oz` |
-| `Z80_E2E_VARIANTS` | `base;omit-fp` |
-| `Z80_E2E_FORMATS` | `elf;sdcc` |
-| `Z80_TORTURE_CPUS` | `z80;sm83` |
-| `Z80_TORTURE_OPT_LEVELS` | `O2;Os` |
-
-`ninja -C build check-z80-all` runs the end-to-end and torture tests at every
-optimization level with the variants below, all of them with
-`-verify-machineinstrs`.
-
-| Variant | Flags |
-|---------|-------|
-| `omit-fp` | `-fomit-frame-pointer` (Z80 only) |
-| `no-static-frames` | `-mllvm -z80-static-frames=false` (`-O1` and above) |
-| `verify` | `-mllvm -verify-machineinstrs` |
-
 ## z80-run
 
-z80-run is a Z80 code runner that uses the z88dk-ticks CPU core. The goal is to
-read a linked ELF or Intel HEX file and test the program quickly.
+z80-run runs a linked program on the z88dk-ticks CPU core and checks the result.
+Differences from z88dk-ticks:
 
-* z80-run loads an ELF or Intel HEX file, takes the CPU from the ELF header,
-  and reads the result from a register or a variable when the program halts.
-* z80-run stops at `HALT` and at a jump to itself.
-* Memory is a flat 64 KB array. I/O ports, interrupts and memory banking are
-  not emulated, and there is no debugger.
-* The emulator core is built at `-O3` with profile-guided optimization, trained
-  on CoreMark compiled by this repository's Clang and by SDCC.
-
-With these features left out on purpose and with suitable optimizations,
-z80-run runs 3 to 5 times as fast as z88dk-ticks compiled the usual way.
+* Loads ELF and Intel HEX files.
+* Stops at `HALT`, endless loops and faults.
+* No interrupts, memory banking, I/O devices or debugger.
+* 3 to 5 times as fast.
 
 ```bash
 z80-run [options] <ELF or Intel HEX file>
@@ -82,31 +52,29 @@ z80-run [options] <ELF or Intel HEX file>
 | Option | Meaning |
 |--------|---------|
 | `--cpu=z80\|sm83` | CPU to emulate. Defaults to the CPU in the ELF header |
-| `--result=de\|bc\|hl\|<variable>` | where the result is read when the program halts. Defaults to `de` on the Z80 and `bc` on the SM83 |
-| `--expect-result=<value>\|any` | value the result must have. Defaults to 0 |
-| `--max-cycles=<n>` | T-states the program may spend, with an optional `k`, `M`, `G` or `T` suffix. Defaults to `10G` |
-| `--report=<file>\|-` | writes the outcome as JSON |
-| `-v` | describes the outcome even when the program passes |
+| `--result=de\|bc\|hl\|<variable>` | Location of the result. Defaults to `de` on the Z80 and `bc` on the SM83 |
+| `--expect-result=<value>\|any` | Expected result. Defaults to 0 |
+| `--max-cycles=<n>` | Limit in T-states, with an optional `k`, `M`, `G` or `T` suffix. Defaults to `10G` |
+| `--report=<file>\|-` | Write the outcome as JSON |
+| `--console` | Print the bytes written to port 0xE9 on the Z80, or sent through the serial port (0xFF01, 0xFF02) on the SM83 |
+| `-v` | Describe the outcome even when the program passes |
 
-The program runs from its entry point until one of these:
+A run ends at:
 
-* a `HALT`, after which the result is checked
-* a taken jump to itself, which would never end
-* the cycle budget runs out
-* an `ED FE` trap, or on the SM83 an opcode that locks up the CPU
+* `HALT`. z80-run then checks the result.
+* A taken jump to the same address.
+* The cycle limit.
+* An `ED FE` trap, or an opcode that locks up the SM83.
 
-`-DZ80_RUN_PGO=OFF` turns profile-guided optimization off. Otherwise the host
-compiler builds an instrumented core, runs it on the programs in
-`tools/z80-run/pgo/corpus.txt`, and rebuilds the core with the profile. The
-host compiler has to be GCC 11 or later, or a Clang with a matching
-`llvm-profdata`.
-`tools/z80-run/pgo/build-corpus.sh <build directory>` rebuilds the programs
-from the CoreMark submodule with that build's Clang and with SDCC.
+The CPU core is built with profile-guided optimization, trained on the programs
+in `tools/z80-run/pgo/corpus.txt`. Profiling needs GCC 11 or later, or Clang
+with a matching `llvm-profdata`. `-DZ80_RUN_PGO=OFF` turns the optimization off.
+`tools/z80-run/pgo/build-corpus.sh <build directory>` rebuilds the programs from
+CoreMark with Clang and SDCC.
 
 ## End-to-end tests
 
-The RUN lines of a test compile the program and run it on z80-run with the
-expected result:
+The RUN lines compile the program and check the result with z80-run:
 
 ```c
 // RUN: %cc %s -o %t
@@ -121,17 +89,17 @@ expected result:
 | `%run` | `z80-run` for the configuration's CPU |
 | `%{sdcc}` | `sdcc` for the configuration's CPU |
 
-The features for `UNSUPPORTED:` and `REQUIRES:` are the CPU (`z80`, `sm83`),
-the optimization level (`O0` to `Oz`), the variants, the format (`elf`, `sdcc`)
-and `sdcc-compiler`.
+`UNSUPPORTED:` and `REQUIRES:` accept the CPU (`z80`, `sm83`), the optimization
+level (`O0` to `Oz`), the variant, the format (`elf`, `sdcc`) and
+`sdcc-compiler`.
 
-The tests are in three directories:
+| Directory | Contents |
+|-----------|----------|
+| `e2e/c/` | C programs |
+| `e2e/ir/` | LLVM IR programs |
+| `e2e/sdcc-abi/` | programs compiled partly by SDCC and partly by Clang |
 
-* `e2e/c/`: C programs.
-* `e2e/ir/`: LLVM IR programs.
-* `e2e/sdcc-abi/`: programs with one half compiled by SDCC.
-
-The two halves of an `sdcc-abi` test are in one file, split with `split-file`:
+An `sdcc-abi` test keeps both parts in the same file and uses `split-file`:
 
 ```c
 // RUN: rm -rf %t && split-file %s %t
@@ -147,50 +115,69 @@ The two halves of an `sdcc-abi` test are in one file, split with `split-file`:
 
 ## GCC torture tests
 
-A test in `vendor/gcc-torture/compile` passes when it compiles. A test in
-`vendor/gcc-torture/execute` is linked with `torture/crt0/<cpu>.asm` and passes
-when `main` returns 0. A call to `abort()` ends the run with the result
-`0xDEAD`.
+Tests in `vendor/gcc-torture/compile` only need to compile. Tests in
+`vendor/gcc-torture/execute` are linked with `torture/crt0/<cpu>.asm`, and
+`main` should return 0. `abort()` ends the run with the result `0xDEAD`.
 
-`torture/manifest.txt` lists the tests this target cannot pass, with a
-`skip=<reason>` such as `libc` or `int16`, and the failures that are Clang's,
-with a `clang=<note>`.
+`torture/manifest.txt` lists the exceptions. `skip=<reason>` marks a test that
+Z80 targets cannot pass, and `clang=<note>` marks a Clang bug.
 
 | Result | Meaning |
 |--------|---------|
 | Passed | the test compiled, and an execute test returned 0 |
-| Failed | an execute test returned something else or hit a fault |
+| Failed | an execute test returned another value or hit a fault |
 | Timed Out | the program did not halt |
-| Crashed | the compiler crashed or the machine verifier complained |
+| Crashed | the compiler crashed or the machine verifier reported an error |
 | Rejected | Clang rejected the source |
 | Link Failed | the link failed |
-| Not Optimized | a call to `link_error` that should have been optimized away was left in |
+| Not Optimized | a call to `link_error` was not optimized away |
 | Too Large | the program does not fit in 64 KB |
 | Expectedly Failed | a test with `dg-error` was rejected |
 | Unexpectedly Passed | a test with `dg-error` compiled |
-| Clang Bug | a failure the manifest attributes to Clang; not counted as a failure |
+| Clang Bug | the manifest marks the failure as a Clang bug. Not counted as a failure |
 | Unsupported | the manifest or a `dg-` directive skips the test |
 
-Two lit parameters change a run:
+`run-skipped` runs only the skipped tests and reports passing tests as
+`Needlessly Skipped`:
 
 ```bash
 build/bin/llvm-lit --param run-skipped build/tools/z80-test/torture/z80-Os
-build/bin/llvm-lit --param verify build/tools/z80-test/torture/z80-Os
 ```
 
-`run-skipped` runs only the skipped tests and reports the ones that pass as
-`Needlessly Skipped`. `verify` adds `-verify-machineinstrs`.
+## Configurations
+
+A configuration combines a CPU, an optimization level and a variant. End-to-end
+tests also have an output format.
+
+| Variant | Flags |
+|---------|-------|
+| `base` | none |
+| `omit-fp` | `-fomit-frame-pointer` (Z80 only) |
+| `no-static-frames` | `-mllvm -z80-static-frames=false` (`-O1` and above) |
+
+These CMake cache variables select the configurations of `check-z80`:
+
+| Variable | Default |
+|----------|---------|
+| `Z80_E2E_CPUS` | `z80;sm83` |
+| `Z80_E2E_OPT_LEVELS` | `O0;O1;O2;O3;Os;Oz` |
+| `Z80_E2E_VARIANTS` | `base;omit-fp` |
+| `Z80_E2E_FORMATS` | `elf;sdcc` |
+| `Z80_TORTURE_CPUS` | `z80;sm83` |
+| `Z80_TORTURE_OPT_LEVELS` | `O2;Os` |
+
+`check-z80-all` runs every optimization level and variant. End-to-end tests also
+run with both variants combined.
 
 ## Licenses
 
-z80-run and the tests in this directory are distributed under the Apache
-License 2.0 with LLVM Exceptions.
+| Component | License |
+|-----------|---------|
+| z80-run and the tests in this directory | Apache License 2.0 with LLVM Exceptions |
+| z88dk | Clarified Artistic License |
+| gcc-torture | GNU General Public License version 3 |
+| CoreMark | Apache License 2.0 with EEMBC's acceptable use agreement |
 
-z88dk is under the Clarified Artistic License. A z80-run binary contains the
-CPU core of z88dk.
-
-gcc-torture is under the GNU General Public License version 3.
-
-CoreMark is under the Apache License 2.0 with EEMBC's acceptable use agreement.
-The CoreMark port and the corpus programs in `tools/z80-run/pgo` are derived
-from CoreMark and are under the same license.
+A z80-run binary contains the CPU core of z88dk. The CoreMark port and the
+corpus programs in `tools/z80-run/pgo` are derived from CoreMark and use the
+CoreMark license.

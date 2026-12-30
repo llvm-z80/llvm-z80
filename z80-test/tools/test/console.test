@@ -1,0 +1,55 @@
+# RUN: rm -rf %t && split-file %s %t
+
+# RUN: llvm-mc -triple=z80 -filetype=obj %t/z80.s -o %t/z80.o
+# RUN: ld.lld %t/z80.o -o %t/z80
+# RUN: z80-run --console --report=- %t/z80 | FileCheck %s
+# RUN: z80-run %t/z80 | count 0
+
+# RUN: llvm-mc -triple=sm83 -filetype=obj %t/sm83.s -o %t/sm83.o
+# RUN: ld.lld %t/sm83.o -o %t/sm83
+# RUN: z80-run --console --report=- %t/sm83 | FileCheck %s
+# RUN: z80-run --expect-result=any %t/sm83 | count 0
+
+# CHECK: {{^}}Hi{{$}}
+# CHECK-NEXT: {"cpu":
+# CHECK-SAME: "stop":"halt"
+
+#--- z80.s
+	.globl	_start
+_start:
+	ld	a, 'H'
+	out	(0xE9), a
+	ld	a, 'x'
+	out	(0xE8), a
+	ld	bc, 0x12E9
+	ld	d, 'i'
+	out	(c), d
+	ld	a, 10
+	out	(0xE9), a
+	ld	de, 0
+	halt
+
+#--- sm83.s
+	.globl	_start
+_start:
+	ld	a, 'H'
+	ldh	(0xFF01), a
+	ld	a, 0x81
+	ldh	(0xFF02), a
+	ldh	a, (0xFF02)
+	and	0x80
+	ld	b, a
+	ld	hl, 0xFF01
+	ld	(hl), 'x'
+	inc	hl
+	ld	(hl), 0x01
+	dec	hl
+	ld	(hl), 'i'
+	inc	hl
+	ld	(hl), 0x81
+	ld	a, 10
+	ld	(0xFF01), a
+	ld	a, 0x81
+	ld	(0xFF02), a
+	ld	c, 0
+	halt

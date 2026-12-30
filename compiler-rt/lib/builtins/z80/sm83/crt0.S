@@ -21,7 +21,7 @@
 	.globl _halt
 
 _start:
-	ld	sp,#0xFFFE	; top of WRAM (Game Boy: 0xC000-0xDFFF)
+	ld	sp,#0xE000	; top of WRAM (Game Boy: 0xC000-0xDFFF)
 
 	;; Zero-fill .bss using ld (hl+),a auto-increment store.
 	ld	hl,#__bss_start

@@ -67,10 +67,6 @@ MISSING_TARGETS = {
 }
 PRESENT_TARGETS = {"freestanding"}
 
-# Under the machine verifier this test takes minutes and gigabytes to compile,
-# so the verifier configurations skip the test.
-VERIFY_SKIPS = {"compile/20001226-1.c"}
-
 # The suite predates C99. GCC runs the suite with -fpermissive, and these
 # flags demote the same errors to warnings. -w then hides the warnings.
 PERMISSIVE_FLAGS = [
@@ -386,9 +382,6 @@ class TortureTest(lit.formats.TestFormat):
                 dg.missing[1],
                 dg.missing[0],
             )
-        if not skip and name in VERIFY_SKIPS:
-            if "-verify-machineinstrs" in config.torture_extra_flags:
-                skip = "too slow under the machine verifier"
         if config.torture_run_skipped:
             if not skip:
                 return lit.Test.Result(lit.Test.UNSUPPORTED, "not skipped")

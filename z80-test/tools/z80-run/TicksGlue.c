@@ -45,6 +45,14 @@ int profiler_enabled = 0;
 
 static uint8_t Memory[0x10000];
 
+/* Same port as QEMU's debug console on x86. */
+#define CONSOLE_PORT 0xE9
+/* Game Boy serial port registers. */
+#define SERIAL_DATA 0xFF01
+#define SERIAL_CONTROL 0xFF02
+
+static int ConsoleEnabled;
+
 static long long Budget;
 static int StopRequested;
 static Z80RunResult Stopped;
@@ -164,6 +172,11 @@ uint8_t get_memory(uint32_t Addr, memtype Type) {
 }
 
 uint8_t put_memory(uint16_t Addr, uint8_t Value) {
+  /* Print the byte and clear bit 7 to end the serial transfer. */
+  if (Addr == SERIAL_CONTROL && ConsoleEnabled && isgbz80() && Value & 0x80) {
+    fputc(Memory[SERIAL_DATA], stdout);
+    Value &= 0x7F;
+  }
   return Memory[Addr] = Value;
 }
 
@@ -172,9 +185,10 @@ int hook_console_in(int Port) {
   return -1;
 }
 int hook_console_out(int Port, int Value) {
-  (void)Port;
-  (void)Value;
-  return -1;
+  if (!ConsoleEnabled || (Port & 0xFF) != CONSOLE_PORT)
+    return -1;
+  fputc(Value, stdout);
+  return 0;
 }
 int acia_in(int Port) {
   (void)Port;
@@ -220,6 +234,8 @@ uint8_t *z80RunMemory(void) { return Memory; }
 
 void z80RunSetPC(uint16_t PC) { pc = PC; }
 
+void z80RunEnableConsole(void) { ConsoleEnabled = 1; }
+
 uint16_t z80RunReg(Z80RunReg Reg) {
   switch (Reg) {
   case Z80RunRegAF:
@@ -251,6 +267,7 @@ Z80RunResult z80RunExecute(uint64_t MaxCycles) {
   /* A start and end address of -1 match no PC, so the count never restarts
    * and only the budget or a stop request ends the loop. */
   cpu_run(Budget, 0, 0, -1, -1);
+  fflush(stdout);
   if (StopRequested) {
     st = (long long)Stopped.Cycles;
     return Stopped;
