@@ -1086,6 +1086,7 @@ set(z80_SOURCES
   z80/z80/ceilf.S
   z80/z80/cmphf2.S
   z80/z80/cmpsf2.S
+  z80/z80/divhf3.S
   z80/z80/divhi3.S
   z80/z80/divmoddi3.S
   z80/z80/divmodhi4.S
