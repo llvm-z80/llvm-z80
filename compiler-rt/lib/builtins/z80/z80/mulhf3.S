@@ -13,25 +13,24 @@
 
 __mhf_special:
     ; HL is a NaN or infinity
-    ld      a, h
-    and     #0x03
+    xor     h               ; A was 0x7C
+    add     a, a
     or      l
     jr      nz, __mhf_nan
-    res     7, d
+    ; the result is a NaN if DE is 0 or a NaN; 0 - 1 looks like a NaN too
+    dec     de
     ld      a, d
-    or      e
-    jr      z, __mhf_nan        ; inf * 0
-    res     7, h
-    sbc     hl, de
-    jr      c, __mhf_nan        ; DE is a NaN
+    add     a, a
+    cp      #0xF8
+    jr      c, __mhf_inf
+__mhf_nan:
+    ld      de, #0x7E00
+    ret
 __mhf_inf:
     ld      a, b
     or      #0x7C
     ld      d, a
     ld      e, #0
-    ret
-__mhf_nan:
-    ld      de, #0x7E00
     ret
 
 __mhf_subnormal:
@@ -99,7 +98,6 @@ __mhf_multiply:
     ; HL = DE * C:A >> 11; the bits shifted out of HL go into A and C
     ld      hl, #0
     ld      b, #8
-    or      a
     rra
 __mhf_low:
     jr      nc, __mhf_low_skip
@@ -127,7 +125,8 @@ __mhf_exact:
     ; 0x2000 <= HL < 0x8000, with 3 extra low bits, the last one sticky
     ld      a, c
     sub     #16             ; A = biased exponent - 1
-    jr      __mhf_scale
+    bit     6, h
+    jr      z, __mhf_scale
 __mhf_shift:
     ; HL >>= 1, keeping bit 0 set if a 1 bit is shifted out
     srl     h
@@ -137,8 +136,6 @@ __mhf_shift:
 __mhf_shifted:
     inc     a
 __mhf_scale:
-    bit     6, h
-    jr      nz, __mhf_shift
     or      a
     jp      m, __mhf_shift      ; subnormal
     cp      #30
