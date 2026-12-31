@@ -37,6 +37,7 @@
 // FORWARD-SAME: "--default-script" "{{[^"]*}}z80.ld"
 // FORWARD-SAME: "{{[^"]*}}z80_crt0.o"
 // FORWARD-SAME: "-T" "my.ld" "-Ldir"
+// FORWARD-SAME: "-L{{[^"]*}}.res{{/|\\\\}}lib{{/|\\\\}}z80"
 // FORWARD-SAME: "-lfoo" "--gc-sections" "-lbar" "{{[^"]*}}libclang_rt.builtins.a"
 // FORWARD-NOT: "--gc-sections"
 
