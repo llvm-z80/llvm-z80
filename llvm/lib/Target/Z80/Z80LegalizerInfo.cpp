@@ -257,26 +257,16 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
       .lower();
 
   // G_MERGE_VALUES, G_UNMERGE_VALUES
-  // i16 from i8 parts: legal
-  // parts below i8:    widen (shifts and ors in the whole value)
+  // i16 from i8:    legal
+  // parts below i8: lower (shifts)
   // The artifact combiner folds away G_MERGE_VALUES and G_UNMERGE_VALUES wider
   // than s16.
-  for (unsigned Op : {G_MERGE_VALUES, G_UNMERGE_VALUES}) {
-    unsigned BigTyIdx = Op == G_MERGE_VALUES ? 0 : 1;
-    unsigned LitTyIdx = Op == G_MERGE_VALUES ? 1 : 0;
-    getActionDefinitionsBuilder(Op)
-        .legalIf(
-            LegalityPredicates::all(LegalityPredicates::typeIs(BigTyIdx, S16),
-                                    LegalityPredicates::typeIs(LitTyIdx, S8)))
-        .widenScalarIf(
-            LegalityPredicates::all(
-                LegalityPredicates::isScalar(BigTyIdx),
-                LegalityPredicates::scalarNarrowerThan(LitTyIdx, 8)),
-            [=](const LegalityQuery &Q) {
-              unsigned Size = PowerOf2Ceil(Q.Types[BigTyIdx].getSizeInBits());
-              return std::pair(LitTyIdx, LLT::scalar(std::max(Size, 8u)));
-            });
-  }
+  getActionDefinitionsBuilder(G_MERGE_VALUES)
+      .legalFor({{S16, S8}})
+      .lowerIf(LegalityPredicates::scalarNarrowerThan(1, 8));
+  getActionDefinitionsBuilder(G_UNMERGE_VALUES)
+      .legalFor({{S8, S16}})
+      .lowerIf(LegalityPredicates::scalarNarrowerThan(0, 8));
 
   // G_BITCAST
   getActionDefinitionsBuilder(G_BITCAST).lower();
