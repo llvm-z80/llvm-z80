@@ -1,5 +1,5 @@
 // RUN: %cc %s -o %t
-// RUN: %run --expect-result=0x00FF %t
+// RUN: %run --expect-result=0x07FF %t
 
 /* i32 add, sub, multiply, a factorial loop, div/mod, and carry and borrow
    propagation. */
@@ -7,6 +7,47 @@ typedef unsigned char uint8_t;
 typedef unsigned short uint16_t;
 typedef unsigned long uint32_t;
 typedef long int32_t;
+
+/* dividend, divisor, quotient, remainder */
+static const uint32_t udiv_table[][4] = {
+    {0xFFFFFFFFUL, 0x1UL, 0xFFFFFFFFUL, 0x0UL},
+    {0xFFFFFFFFUL, 0xAUL, 0x19999999UL, 0x5UL},
+    {0xFFFFFFFFUL, 0x80UL, 0x1FFFFFFUL, 0x7FUL},
+    {0xFFFFFFFFUL, 0xFFUL, 0x1010101UL, 0x0UL},
+    {0xFFFFFFFFUL, 0x80FFUL, 0x1FC0BUL, 0x710AUL},
+    {0xFFFFFFFFUL, 0xFFFFUL, 0x10001UL, 0x0UL},
+    {0xFFFFFFFFUL, 0x10000UL, 0xFFFFUL, 0xFFFFUL},
+    {0xFFFE0001UL, 0xFFFFUL, 0xFFFFUL, 0x0UL},
+    {0x12345678UL, 0x1234567UL, 0x10UL, 0x8UL},
+    {0x12345678UL, 0x12345679UL, 0x0UL, 0x12345678UL},
+    {0x80000000UL, 0x80000000UL, 0x1UL, 0x0UL},
+    {0x0UL, 0x7UL, 0x0UL, 0x0UL},
+};
+static const uint32_t sdiv_table[][4] = {
+    {0xFFFFFFF9UL, 0x2UL, 0xFFFFFFFDUL, 0xFFFFFFFFUL},
+    {0x7UL, 0xFFFFFFFEUL, 0xFFFFFFFDUL, 0x1UL},
+    {0xFFFFFFF9UL, 0xFFFFFFFEUL, 0x3UL, 0xFFFFFFFFUL},
+    {0x80000000UL, 0x1UL, 0x80000000UL, 0x0UL},
+    {0x80000000UL, 0xAUL, 0xF3333334UL, 0xFFFFFFF8UL},
+    {0x80000000UL, 0x80000000UL, 0x1UL, 0x0UL},
+    {0x7FFFFFFFUL, 0x80000000UL, 0x0UL, 0x7FFFFFFFUL},
+    {0x7FFFFFFFUL, 0xFFFFFFFFUL, 0x80000001UL, 0x0UL},
+};
+/* operands, product */
+static const uint32_t mul_table[][3] = {
+    {0xFFFFFFFFUL, 0xFFFFFFFFUL, 0x1UL},
+    {0xFFFFFFFFUL, 0x2UL, 0xFFFFFFFEUL},
+    {0x0UL, 0xFFFFFFFFUL, 0x0UL},
+    {0x10000UL, 0x10000UL, 0x0UL},
+    {0x10000UL, 0xFFFFUL, 0xFFFF0000UL},
+    {0x71234567UL, 0x89ABCDEFUL, 0x594E4629UL},
+};
+
+__attribute__((noinline)) static uint32_t udiv(uint32_t a, uint32_t b) { return a / b; }
+__attribute__((noinline)) static uint32_t umod(uint32_t a, uint32_t b) { return a % b; }
+__attribute__((noinline)) static int32_t sdiv(int32_t a, int32_t b) { return a / b; }
+__attribute__((noinline)) static int32_t smod(int32_t a, int32_t b) { return a % b; }
+__attribute__((noinline)) static uint32_t mul(uint32_t a, uint32_t b) { return a * b; }
 
 int main() {
     uint16_t status = 0;
@@ -65,6 +106,39 @@ int main() {
     {
         volatile int32_t a = -1000000L, b = 300;
         if (a / b == -3333L && a % b == -100L) status |= (1 << 7);
+    }
+
+    /* Bit 8: unsigned quotient and remainder edge cases */
+    {
+        uint8_t i, ok = 1;
+        for (i = 0; i < sizeof(udiv_table) / sizeof(udiv_table[0]); i++) {
+            const uint32_t *t = udiv_table[i];
+            if (udiv(t[0], t[1]) != t[2] || umod(t[0], t[1]) != t[3])
+                ok = 0;
+        }
+        if (ok) status |= (1 << 8);
+    }
+
+    /* Bit 9: signed quotient and remainder edge cases */
+    {
+        uint8_t i, ok = 1;
+        for (i = 0; i < sizeof(sdiv_table) / sizeof(sdiv_table[0]); i++) {
+            const uint32_t *t = sdiv_table[i];
+            if (sdiv(t[0], t[1]) != (int32_t)t[2] || smod(t[0], t[1]) != (int32_t)t[3])
+                ok = 0;
+        }
+        if (ok) status |= (1 << 9);
+    }
+
+    /* Bit 10: products, also with zero halves */
+    {
+        uint8_t i, ok = 1;
+        for (i = 0; i < sizeof(mul_table) / sizeof(mul_table[0]); i++) {
+            const uint32_t *t = mul_table[i];
+            if (mul(t[0], t[1]) != t[2])
+                ok = 0;
+        }
+        if (ok) status |= (1 << 10);
     }
 
     return status;

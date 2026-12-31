@@ -19,7 +19,6 @@ ___reg_memmove:
     push    hl
     sbc     hl, de                      ; OR left carry clear
     pop     hl
-    ret     z                           ; dst = src
     jr      c, ___reg_memmove_fwd       ; dst < src copies upward
     ; dst > src copies downward from the last byte of each region.
     add     hl, bc

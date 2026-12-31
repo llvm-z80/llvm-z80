@@ -12,22 +12,12 @@
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
 ___reg_memmove:
-    ld      a, h
-    or      l
-    ret     z                           ; n = 0
     ld      a, e
     sub     c
     ld      a, d
     sbc     a, b
-    jr      c, ___reg_memmove_fwd       ; dst < src copies upward
-    ld      a, e
-    sub     c
-    jr      nz, ___reg_memmove_back
-    ld      a, d
-    sub     b
-    ret     z                           ; dst = src
-___reg_memmove_back:
-    ; dst > src copies downward from the last byte of each region.
+    jp      c, ___reg_memcpy    ; dst < src copies upward
+    ; Copy downward from the last byte of each region.
     push    hl
     ld      h, b
     ld      l, c            ; HL = src
@@ -40,34 +30,23 @@ ___reg_memmove_back:
     add     hl, bc
     dec     hl              ; HL = dst + n - 1
     pop     de              ; DE = src + n - 1
-    ; Count C down to zero B times, with B one higher when C starts nonzero.
+    srl     b
+    rr      c
     inc     b
-    dec     bc
     inc     c
-___reg_memmove_back_loop:
+    jr      c, ___reg_memmove_half
+    jr      ___reg_memmove_next
+___reg_memmove_loop:
     ld      a, (de)
     dec     de
     ld      (hl-), a
+___reg_memmove_half:
+    ld      a, (de)
+    dec     de
+    ld      (hl-), a
+___reg_memmove_next:
     dec     c
-    jr      nz, ___reg_memmove_back_loop
+    jr      nz, ___reg_memmove_loop
     dec     b
-    jr      nz, ___reg_memmove_back_loop
-    ret
-___reg_memmove_fwd:
-    push    bc
-    ld      b, h
-    ld      c, l            ; BC = n
-    pop     hl              ; HL = src
-    inc     c
-    dec     c
-    jr      z, ___reg_memmove_fwd_loop
-    inc     b
-___reg_memmove_fwd_loop:
-    ld      a, (hl+)
-    ld      (de), a
-    inc     de
-    dec     c
-    jr      nz, ___reg_memmove_fwd_loop
-    dec     b
-    jr      nz, ___reg_memmove_fwd_loop
+    jr      nz, ___reg_memmove_loop
     ret

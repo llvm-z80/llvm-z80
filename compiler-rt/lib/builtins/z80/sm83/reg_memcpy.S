@@ -14,21 +14,25 @@
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
 ___reg_memcpy:
-    ld      a, h
-    or      l
-    ret     z               ; n = 0
     push    bc
     ld      b, h
     ld      c, l            ; BC = n
-    pop     hl              ; HL = src, the pointer SM83 can step
-    ; Count C down to zero B times, with B one higher when C starts nonzero.
+    pop     hl              ; HL = src
+    srl     b
+    rr      c
     inc     b
-    dec     bc
     inc     c
+    jr      c, ___reg_memcpy_half
+    jr      ___reg_memcpy_next
 ___reg_memcpy_loop:
     ld      a, (hl+)
     ld      (de), a
     inc     de
+___reg_memcpy_half:
+    ld      a, (hl+)
+    ld      (de), a
+    inc     de
+___reg_memcpy_next:
     dec     c
     jr      nz, ___reg_memcpy_loop
     dec     b

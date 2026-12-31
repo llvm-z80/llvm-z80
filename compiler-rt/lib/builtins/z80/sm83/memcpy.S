@@ -25,5 +25,5 @@ ___memcpy:
     call    ___reg_memcpy
     pop     bc              ; BC = dst
     pop     hl              ; HL = return address
-    add     sp, #2          ; drop n
+    pop     de              ; n
     jp      (hl)

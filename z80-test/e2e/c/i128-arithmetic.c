@@ -1,5 +1,5 @@
 // RUN: %cc %s -o %t
-// RUN: %run --expect-result=0x00FF %t
+// RUN: %run --expect-result=0x03FF %t
 
 /* i128 add, subtract, multiply, divide and modulo. */
 typedef unsigned char uint8_t;
@@ -9,6 +9,95 @@ typedef unsigned long long uint64_t;
 typedef long long int64_t;
 typedef __uint128_t uint128_t;
 typedef __int128_t int128_t;
+
+#define U128(hi, lo) ((uint128_t)(hi) << 64 | (lo))
+
+/* dividend, divisor, quotient, remainder */
+static const uint128_t udiv_table[][4] = {
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0x1ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0x0ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0xAULL),
+     U128(0x1999999999999999ULL, 0x9999999999999999ULL),
+     U128(0x0ULL, 0x5ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0xFFULL),
+     U128(0x101010101010101ULL, 0x101010101010101ULL),
+     U128(0x0ULL, 0x0ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0x80FFULL),
+     U128(0x1FC0BE0571289ULL, 0x12EC4D3E1E3FBD05ULL),
+     U128(0x0ULL, 0x3804ULL)},
+    {U128(0x8E01FF0000EC0001ULL, 0xFF000000000000ULL),
+     U128(0x0ULL, 0x101FFULL),
+     U128(0x8CE8BA73D3B8ULL, 0x62F37CF88BE0CA4CULL),
+     U128(0x0ULL, 0x324CULL)},
+    {U128(0xD701FF72010172FFULL, 0xBA00FF0001009D01ULL),
+     U128(0x0ULL, 0x101FF80FEULL),
+     U128(0xD557B9D6ULL, 0x83DA9CDC7C8E7D88ULL),
+     U128(0x0ULL, 0x9A641011ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x1ULL, 0x1ULL),
+     U128(0x0ULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0x0ULL)},
+    {U128(0x100000000000000ULL, 0x0ULL),
+     U128(0xFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x0ULL, 0x1ULL),
+     U128(0x0ULL, 0x1ULL)},
+    {U128(0x0ULL, 0x5ULL),
+     U128(0x1000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x0ULL),
+     U128(0x0ULL, 0x5ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x1ULL),
+     U128(0x7FFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL)},
+    {U128(0x0ULL, 0x0ULL),
+     U128(0x0ULL, 0x7ULL),
+     U128(0x0ULL, 0x0ULL),
+     U128(0x0ULL, 0x0ULL)},
+};
+static const uint128_t sdiv_table[][4] = {
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFF9ULL),
+     U128(0x0ULL, 0x2ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFDULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL)},
+    {U128(0x0ULL, 0x7ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFEULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFDULL),
+     U128(0x0ULL, 0x1ULL)},
+    {U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFF9ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFEULL),
+     U128(0x0ULL, 0x3ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL)},
+    {U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x1ULL),
+     U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x0ULL)},
+    {U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0xAULL),
+     U128(0xF333333333333333ULL, 0x3333333333333334ULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFF8ULL)},
+    {U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x1ULL),
+     U128(0x0ULL, 0x0ULL)},
+    {U128(0x7FFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x8000000000000000ULL, 0x0ULL),
+     U128(0x0ULL, 0x0ULL),
+     U128(0x7FFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL)},
+    {U128(0x7FFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL),
+     U128(0x8000000000000000ULL, 0x1ULL),
+     U128(0x0ULL, 0x0ULL)},
+};
+
+__attribute__((noinline)) static uint128_t udiv(uint128_t a, uint128_t b) { return a / b; }
+__attribute__((noinline)) static uint128_t umod(uint128_t a, uint128_t b) { return a % b; }
+__attribute__((noinline)) static int128_t sdiv(int128_t a, int128_t b) { return a / b; }
+__attribute__((noinline)) static int128_t smod(int128_t a, int128_t b) { return a % b; }
 
 int main() {
     uint16_t status = 0;
@@ -77,6 +166,28 @@ int main() {
         volatile uint128_t a = ~(uint128_t)0;
         uint128_t r = a + 1;
         if (r == 0) status |= (1 << 7);
+    }
+
+    /* Bit 8: unsigned quotient and remainder edge cases */
+    {
+        uint8_t i, ok = 1;
+        for (i = 0; i < sizeof(udiv_table) / sizeof(udiv_table[0]); i++) {
+            const uint128_t *t = udiv_table[i];
+            if (udiv(t[0], t[1]) != t[2] || umod(t[0], t[1]) != t[3])
+                ok = 0;
+        }
+        if (ok) status |= (1 << 8);
+    }
+
+    /* Bit 9: signed quotient and remainder edge cases */
+    {
+        uint8_t i, ok = 1;
+        for (i = 0; i < sizeof(sdiv_table) / sizeof(sdiv_table[0]); i++) {
+            const uint128_t *t = sdiv_table[i];
+            if (sdiv(t[0], t[1]) != (int128_t)t[2] || smod(t[0], t[1]) != (int128_t)t[3])
+                ok = 0;
+        }
+        if (ok) status |= (1 << 9);
     }
 
     return status;
