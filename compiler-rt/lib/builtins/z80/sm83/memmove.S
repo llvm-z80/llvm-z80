@@ -21,5 +21,5 @@ _memmove:
     call    ___reg_memmove
     pop     bc              ; BC = dst
     pop     hl              ; HL = return address
-    add     sp, #2          ; drop n
+    pop     de              ; n
     jp      (hl)

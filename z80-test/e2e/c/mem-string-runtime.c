@@ -72,13 +72,15 @@ int main(void) {
     volatile uint16_t status = 0;
     uint16_t i;
 
-    /* Bit 0: copy lengths of 0, 1, 2 and around 256. */
-    if (check_copy(0) && check_copy(1) && check_copy(2) && check_copy(255) &&
-        check_copy(256) && check_copy(257) && check_copy(300))
+    /* Bit 0: copy lengths of 0 to 5 and around 256. */
+    if (check_copy(0) && check_copy(1) && check_copy(2) && check_copy(3) &&
+        check_copy(4) && check_copy(5) && check_copy(255) && check_copy(256) &&
+        check_copy(257) && check_copy(300))
         status |= (1 << 0);
 
     /* Bit 1: fill lengths around the same boundaries. */
-    if (check_fill(0) && check_fill(1) && check_fill(255) && check_fill(256) &&
+    if (check_fill(0) && check_fill(1) && check_fill(2) && check_fill(3) &&
+        check_fill(4) && check_fill(5) && check_fill(255) && check_fill(256) &&
         check_fill(257) && check_fill(300))
         status |= (1 << 1);
 
@@ -104,6 +106,22 @@ int main(void) {
         for (i = 0; i < 8; i++)
             if (dst[i] != src[i])
                 ok = 0;
+        /* Short moves by one byte, and a move onto itself. */
+        for (len = 0; len < 6; len++) {
+            fill_src();
+            __builtin_memmove(&src[10], &src[11], len);
+            __builtin_memmove(&src[21], &src[20], len);
+            __builtin_memmove(&src[30], &src[30], len);
+            for (i = 0; i < 40; i++) {
+                uint16_t from = i;
+                if (i >= 10 && i < 10 + len)
+                    from = i + 1;
+                if (i >= 21 && i < 21 + len)
+                    from = i - 1;
+                if (src[i] != (uint8_t)(from * 7 + 1))
+                    ok = 0;
+            }
+        }
         if (ok)
             status |= (1 << 2);
     }

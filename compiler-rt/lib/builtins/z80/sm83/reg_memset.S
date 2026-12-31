@@ -9,23 +9,32 @@
 ;@         forall(i, 0, n, dst[i] == (uint8_t)c);
 ;@     tests
 ;@         samples 1000000;
-;@         n in 0 .. 600;
+;@         n in 0 .. 1200;
 ;===------------------------------------------------------------------------===;
 ___reg_memset:
-    ld      a, h
-    or      l
-    ret     z               ; n = 0
-    ld      a, c            ; A = the fill byte, held for the whole loop
+    ld      a, c
     ld      b, h
     ld      c, l            ; BC = n
     ld      h, d
-    ld      l, e            ; HL = dst, the pointer SM83 can step
-    ; Count C down to zero B times, with B one higher when C starts nonzero.
+    ld      l, e            ; HL = dst
+    srl     b
+    rr      c
+    jr      nc, ___reg_memset_even1
+    ld      (hl+), a
+___reg_memset_even1:
+    srl     b
+    rr      c
     inc     b
-    dec     bc
     inc     c
+    jr      c, ___reg_memset_half
+    jr      ___reg_memset_next
 ___reg_memset_loop:
     ld      (hl+), a
+    ld      (hl+), a
+___reg_memset_half:
+    ld      (hl+), a
+    ld      (hl+), a
+___reg_memset_next:
     dec     c
     jr      nz, ___reg_memset_loop
     dec     b
