@@ -77,12 +77,11 @@ ___divhf3:
     xor     a
     ld      c, #0x1F
     sbc     hl, de
+    jr      nc, __dhf_fits
     add     hl, de
-    jr      nc, __dhf_subtract
     dec     b
 __dhf_divide:
     add     hl, hl
-__dhf_subtract:
     sbc     hl, de
     jr      nc, __dhf_fits
     add     hl, de
@@ -91,7 +90,7 @@ __dhf_fits:
     rla
     jr      nc, __dhf_divide
 
-    ; HL = quotient << 2, bit 0 set if the remainder is not 0
+    ; HL = quotient << 1, bit 0 set if the remainder is not 0
     cpl
     ld      d, a
     ld      a, c
@@ -100,14 +99,16 @@ __dhf_fits:
     ld      a, h
     or      l
     ex      de, hl
-    add     hl, hl
     add     hl, hl          ; keeps ZF
     jr      z, __dhf_exact
     inc     l
 __dhf_exact:
     ld      a, b
     pop     bc
-    jr      __dhf_scale
+    cp      #30
+    jr      c, __dhf_round
+    or      a
+    jp      p, __dhf_inf
 __dhf_shift:
     ; HL >>= 1, keeping bit 0 set if a 1 bit is shifted out
     srl     h
@@ -116,31 +117,22 @@ __dhf_shift:
     set     0, l
 __dhf_shifted:
     inc     a
-__dhf_scale:
-    or      a
-    jp      m, __dhf_shift      ; subnormal
-    cp      #30
-    jr      nc, __dhf_inf
-    ; round to nearest even: (HL + 3 + bit 3) >> 3
-    ld      de, #3
-    bit     3, l
+    jr      nz, __dhf_shift     ; subnormal
+__dhf_round:
+    ; round to nearest even: HL = (HL + 1 + bit 2) >> 2
+    bit     2, l
     jr      z, __dhf_even
-    inc     e
+    inc     hl
 __dhf_even:
-    add     hl, de
-    add     a, a
-    add     a, a
-    ld      d, a
-    ld      a, l
+    inc     hl
     srl     h
-    rra
+    rr      l
     srl     h
-    rra
-    srl     h
-    rra
-    ld      e, a
+    rr      l
+    ld      e, l
     ; the implicit bit in HL adds 1 to the exponent, and so does a carry
-    ld      a, d
+    add     a, a
+    add     a, a
     add     a, h
     or      b
     ld      d, a
@@ -152,14 +144,13 @@ __dhf_unpack:
     ld      a, h
     and     #0x7C
     jr      z, __dhf_subnormal
-    rrca
-    rrca
     ld      c, a
-    ld      a, h
-    and     #0x03
+    xor     h
     or      #0x04
     ld      h, a
     ld      a, c
+    rrca
+    rrca
     ret
 __dhf_subnormal:
     inc     a
