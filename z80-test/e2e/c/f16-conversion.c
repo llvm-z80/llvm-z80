@@ -1,6 +1,6 @@
 // RUN: %cc %s -o %t
 // RUN: %run --expect-result=0x00FF %t
-// UNSUPPORTED: sm83, sdcc
+// UNSUPPORTED: sdcc
 
 /* __fp16 <-> float conversions (__extendhfsf2 and __truncsfhf2). */
 typedef unsigned char uint8_t;

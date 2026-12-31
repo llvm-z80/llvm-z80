@@ -1165,6 +1165,7 @@ set(sm83_SOURCES
   z80/sm83/divmodsi4.S
   z80/sm83/divmodti3.S
   z80/sm83/divsf3.S
+  z80/sm83/extendhfsf2.S
   z80/sm83/fixsfdi.S
   z80/sm83/fixsfsi.S
   z80/sm83/fixsfti.S
@@ -1207,6 +1208,7 @@ set(sm83_SOURCES
   z80/sm83/strncpy.S
   z80/sm83/strnlen.S
   z80/sm83/truncf.S
+  z80/sm83/truncsfhf2.S
   z80/sm83/udivhi3.S
   z80/sm83/udivmodsi4.S
   z80/sm83/udivqi3.S
