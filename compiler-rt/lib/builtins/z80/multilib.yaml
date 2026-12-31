@@ -1,0 +1,11 @@
+MultilibVersion: 1.0
+
+Variants:
+- Dir: .
+  Flags: []
+- Dir: size
+  Flags: [-Os]
+
+Mappings:
+- Match: -Oz
+  Flags: [-Os]

@@ -13,6 +13,26 @@
 ___umodqi3:
     cp      l
     ret     c               ; a < b
+#ifdef __OPTIMIZE_SIZE__
+    ; A = remainder, D = dividend
+    ld      d, a
+    xor     a
+    ld      b, #4
+___umodqi3_loop:
+    sla     d
+    rla
+    cp      l
+    jr      c, ___umodqi3_0
+    sub     l
+___umodqi3_0:
+    sla     d
+    rla
+    cp      l
+    jr      c, ___umodqi3_1
+    sub     l
+___umodqi3_1:
+    djnz    ___umodqi3_loop
+#else
     ; A:D = a << 4, the state after four steps if no step subtracts
     ld      h, a
     rlca
@@ -78,4 +98,5 @@ ___umodqi3_6:
     jr      c, ___umodqi3_7
     sub     l
 ___umodqi3_7:
+#endif
     ret

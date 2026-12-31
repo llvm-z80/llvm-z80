@@ -216,6 +216,14 @@ __udivmodsi_next:
     jr      nz, __udivmodsi_step
     ret
 __udivmodsi_big:
+#ifdef __OPTIMIZE_SIZE__
+    push    bc
+    ld      b, d
+    ld      c, e
+    ld      de, #0
+    ld      a, #16
+    push    af
+#else
     ldhl    sp, #8
     ld      a, e
     sub     (hl)
@@ -246,6 +254,7 @@ __udivmodsi_big:
     ld      a, #8
 __udivmodsi_three:
     push    af
+#endif
 __udivmodsi_bigstep:
     ldhl    sp, #2
     sla     (hl)

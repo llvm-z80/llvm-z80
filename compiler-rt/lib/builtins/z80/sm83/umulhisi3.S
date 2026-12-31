@@ -50,6 +50,16 @@ ___umulhisi3_big:
 ; as the multiplier shifts out. DE is kept.
 ___umulhisi3_byte:
     ld      hl, #0
+    cp      #16
+    jr      nc, ___umulhisi3_byte8
+    ; Below 16, four steps are enough.
+    swap    a
+    jr      ___umulhisi3_low4
+___umulhisi3_byte8:
+#ifdef __OPTIMIZE_SIZE__
+    ; Run the four steps below twice.
+    call    ___umulhisi3_low4
+#else
     add     a, a
     jr      nc, ___umulhisi3_0
     ld      h, b
@@ -73,6 +83,8 @@ ___umulhisi3_2:
     add     hl, bc
     adc     a, #0
 ___umulhisi3_3:
+#endif
+___umulhisi3_low4:
     add     hl, hl
     rla
     jr      nc, ___umulhisi3_4

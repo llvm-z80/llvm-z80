@@ -467,6 +467,21 @@ static void getRISCVMultilibFlags(const Driver &D, const llvm::Triple &Triple,
   }
 }
 
+static void getZ80MultilibFlags(const llvm::opt::ArgList &Args,
+                                Multilib::flags_list &Result) {
+  if (const Arg *A = Args.getLastArg(options::OPT_O_Group);
+      A && A->getOption().matches(options::OPT_O)) {
+    switch (A->getValue()[0]) {
+    case 's':
+      Result.push_back("-Os");
+      break;
+    case 'z':
+      Result.push_back("-Oz");
+      break;
+    }
+  }
+}
+
 Multilib::flags_list
 ToolChain::getMultilibFlags(const llvm::opt::ArgList &Args) const {
   using namespace clang::options;
@@ -505,6 +520,10 @@ ToolChain::getMultilibFlags(const llvm::opt::ArgList &Args) const {
   case llvm::Triple::riscv64be:
     getRISCVMultilibFlags(D, Triple, Args, Result,
                           getSanitizerArgs(Args).hasShadowCallStack());
+    break;
+  case llvm::Triple::sm83:
+  case llvm::Triple::z80:
+    getZ80MultilibFlags(Args, Result);
     break;
   default:
     break;

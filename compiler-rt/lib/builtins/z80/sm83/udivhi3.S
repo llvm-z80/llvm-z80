@@ -22,6 +22,39 @@ ___udivmodhi4:
     ld      a, b
     or      a
     jr      nz, ___udivhi3_word ; b >= 256
+#ifdef __OPTIMIZE_SIZE__
+    ; A = remainder, HL = dividend, then quotient
+    ld      b, #8
+    ld      a, d
+    cp      c
+    jr      c, ___udivhi3_low
+    ld      h, d
+    ld      l, e
+    xor     a
+    ld      b, #16
+    jr      ___udivhi3_byte
+    ; The quotient is below 256, so the high byte of a is the first remainder.
+___udivhi3_low:
+    ld      h, e
+    ld      l, #0
+___udivhi3_byte:
+    add     hl, hl
+    rla
+    jr      c, ___udivhi3_over
+    cp      c
+    jr      c, ___udivhi3_next
+___udivhi3_over:
+    sub     c
+    inc     l
+___udivhi3_next:
+    dec     b
+    jr      nz, ___udivhi3_byte
+    ld      e, a
+    ld      d, b            ; DE = remainder
+    ld      b, h
+    ld      c, l            ; BC = quotient
+    ret
+#else
     bit     7, c
     jr      nz, ___udivhi3_mid  ; 128 <= b < 256
     ; A = remainder, HL = dividend, then quotient
@@ -60,6 +93,17 @@ ___udivhi3_byte1:
     ld      b, h
     ld      c, l            ; BC = quotient
     ret
+___udivhi3_mid:
+    ld      h, d
+    ld      l, e
+    ld      a, d
+    sub     c
+    jr      c, ___udivhi3_long
+    ld      h, a            ; the high byte of the quotient is 1
+    call    ___udivhi3_long
+    inc     b
+    ret
+#endif
     ; The quotient is below 256 here too.
     ; D:H = remainder, L = dividend, then quotient.
 ___udivhi3_word:
@@ -90,14 +134,4 @@ ___udivhi3_wide0:
     ret
 ___udivhi3_zero:
     ld      bc, #0
-    ret
-___udivhi3_mid:
-    ld      h, d
-    ld      l, e
-    ld      a, d
-    sub     c
-    jr      c, ___udivhi3_long
-    ld      h, a            ; the high byte of the quotient is 1
-    call    ___udivhi3_long
-    inc     b
     ret
