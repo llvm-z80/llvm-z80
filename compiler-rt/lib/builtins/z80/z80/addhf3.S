@@ -57,13 +57,11 @@ __ahf_ordered:
     ld      b, a
 
     ; HL, DE = significands << 3, C = exponent of HL << 2
-    ex      de, hl
-    call    __ahf_unpack
-    push    af
-    ex      de, hl
     call    __ahf_unpack
     ld      c, a
-    pop     af
+    ex      de, hl
+    call    __ahf_unpack
+    ex      de, hl
     sub     c
     neg                     ; A = exponent difference << 2
     jr      z, __ahf_aligned
@@ -168,9 +166,6 @@ __ahf_special:
     xor     d
     cp      #0x80
     jr      nz, __ahf_ret_hl
-    ld      a, e
-    or      a
-    jr      nz, __ahf_ret_hl
 __ahf_nan:
     ld      hl, #0x7E00     ; also inf - inf
 __ahf_ret_hl:
@@ -182,19 +177,14 @@ __ahf_ret_hl:
 __ahf_unpack:
     ld      a, h
     and     #0x7C
-    jr      nz, __ahf_normal
+    add     hl, hl
+    add     hl, hl
+    add     hl, hl          ; keeps ZF
+    jr      z, __ahf_subnormal
     res     7, h
+    res     6, h
+    set     5, h
+    ret
+__ahf_subnormal:
     ld      a, #4
-    jr      __ahf_scale
-__ahf_normal:
-    push    af
-    ld      a, h
-    and     #0x03
-    or      #0x04
-    ld      h, a
-    pop     af
-__ahf_scale:
-    add     hl, hl
-    add     hl, hl
-    add     hl, hl
     ret
