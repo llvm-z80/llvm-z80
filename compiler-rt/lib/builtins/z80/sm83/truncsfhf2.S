@@ -14,8 +14,8 @@
 ___truncsfhf2:
     ; A = biased exponent, E:B = mantissa from the top bit down, with bit 0 set
     ; if C is not 0
-    ld      a, c
-    add     a, #0xFF
+    xor     a
+    cp      c
     ld      a, d
     rl      b
     rl      e
@@ -25,25 +25,24 @@ ___truncsfhf2:
     jr      nc, __f2h_special
     inc     a
 __f2h_shift:
-    ; A:E = result without the sign, B = the bits below it
-    sla     b
-    rl      e
+    ; A:H = result without the sign, L = the bits below it
+    ld      h, e
+    ld      l, b
+    add     hl, hl
     rla
-    sla     b
-    rl      e
+    add     hl, hl
     rla
 __f2h_sign:
     ; copy the sign from D
     xor     d
     and     #0x7F
     xor     d
-    ld      d, a
-    ; round up if B is above 0x80, or is 0x80 and E is odd
-    ld      a, e
+    ld      b, a
+    ; round up if L is above 0x80, or is 0x80 and H is odd
+    ld      a, h
+    ld      c, a
     rra
-    ld      a, b
-    ld      b, d
-    ld      c, e
+    ld      a, l
     adc     a, #0x7F
     ret     nc
     inc     bc              ; a carry goes into the exponent
@@ -57,8 +56,7 @@ __f2h_special:
 __f2h_inf_zero:
     sbc     a, a            ; infinity if carry, 0 otherwise
     and     #0x7C
-    ld      e, #0
-    ld      b, e
+    ld      hl, #0
     jr      __f2h_sign
 __f2h_inf_nan:
     ld      a, e
@@ -70,15 +68,14 @@ __f2h_inf_nan:
 
 __f2h_subnormal:
     ; shift 1.mantissa right by -A, keeping bit 0 set if a 1 bit falls off
-    ld      h, a
-    ld      a, #1
+    scf
 __f2h_denorm:
-    srl     a
     rr      e
     rr      b
     jr      nc, __f2h_next
     set     0, b
+    or      a               ; clear the carry
 __f2h_next:
-    inc     h
+    inc     a
     jr      nz, __f2h_denorm
     jr      __f2h_shift
