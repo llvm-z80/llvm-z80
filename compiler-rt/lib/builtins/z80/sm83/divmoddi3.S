@@ -75,3 +75,4 @@ ___divdi_go:
     pop     hl
     add     sp, #18
     jp      (hl)
+#include "int_div_impl.inc"

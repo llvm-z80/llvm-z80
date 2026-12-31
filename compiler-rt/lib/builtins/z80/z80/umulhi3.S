@@ -1,7 +1,6 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
     .globl  ___umulhi3
-    .globl  ___umulhi3_byte
 ;===------------------------------------------------------------------------===;
 ;@ uint16_t __umulhi3(uint16_t a, uint16_t b)
 ;@     ensures

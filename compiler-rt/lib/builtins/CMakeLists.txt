@@ -1092,14 +1092,12 @@ set(z80_SOURCES
   z80/z80/divmodsi3.S
   z80/z80/divmodsi4.S
   z80/z80/divmodti3.S
-  z80/z80/divmodxi.S
   z80/z80/divsf3.S
   z80/z80/extendhfsf2.S
   z80/z80/fixhfsi.S
   z80/z80/fixsfdi.S
   z80/z80/fixsfsi.S
   z80/z80/fixsfti.S
-  z80/z80/fixsfxi.S
   z80/z80/fixunssfdi.S
   z80/z80/fixunssfti.S
   z80/z80/floatsihf.S
@@ -1165,12 +1163,10 @@ set(sm83_SOURCES
   z80/sm83/divmodsi3.S
   z80/sm83/divmodsi4.S
   z80/sm83/divmodti3.S
-  z80/sm83/divmodxi.S
   z80/sm83/divsf3.S
   z80/sm83/fixsfdi.S
   z80/sm83/fixsfsi.S
   z80/sm83/fixsfti.S
-  z80/sm83/fixsfxi.S
   z80/sm83/fixunssfdi.S
   z80/sm83/fixunssfti.S
   z80/sm83/floatsisf.S

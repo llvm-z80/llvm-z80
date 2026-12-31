@@ -1,6 +1,4 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-    .area   _CODE
-    .globl  __fixsfxi
 ; HL:DE = a, B = first exponent out of range of 4 bytes, C = size - 4
 __fixsfxi:
     ld      a, l

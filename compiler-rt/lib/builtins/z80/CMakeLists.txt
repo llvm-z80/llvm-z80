@@ -34,6 +34,7 @@ if(SDAS AND SDAR)
     ceilf floorf memchr memcmp memcpy memmove memset modff strcat strchr strcmp
     strcpy strlen strncmp strncpy strnlen)
 
+  file(GLOB incs ${src_dir}/*.inc)
   set(rels)
   foreach(source ${${arch}_SOURCES})
     get_filename_component(name ${source} NAME_WE)
@@ -46,7 +47,7 @@ if(SDAS AND SDAR)
       COMMAND ${CMAKE_ASM_COMPILER} --target=${arch}-unknown-none-sdcc -E -P
               ${src_dir}/${name}.S -o ${name}.asm
       COMMAND ${SDAS} -g -o ${name}.rel ${name}.asm
-      DEPENDS ${src_dir}/${name}.S ${CMAKE_ASM_COMPILER}
+      DEPENDS ${src_dir}/${name}.S ${incs} ${CMAKE_ASM_COMPILER}
       COMMENT "Assembling ${arch} ${name}.S (SDCC)")
     list(APPEND rels ${name}.rel)
   endforeach()

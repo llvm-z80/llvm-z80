@@ -71,4 +71,4 @@ ___modti3:
     ld      c, #3
 ___divti_go:
     ld      b, #16
-    jp      __divmodxi
+#include "int_div_impl.inc"

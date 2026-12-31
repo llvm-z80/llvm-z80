@@ -1,6 +1,4 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-    .area   _CODE
-    .globl  __divmodxi
 ; B = size, C = mode: bit 0 = remainder, bit 1 = signed
 ; stack = result pointer, dividend, divisor
 __divmodxi:
@@ -197,7 +195,7 @@ __divmodxi_word:
     push    hl
     ldhl    sp, #4
     ld      a, (hl)
-    call    ___umulhisi3_byte
+    call    __divmodxi_mul
     ld      b, a
     ld      c, h
     ld      a, l
@@ -313,4 +311,20 @@ __divmodxi_abs:
     call    __divmodxi_neg
     pop     bc
     pop     af
+    ret
+; A:HL = BC * A. BC and DE are kept.
+__divmodxi_mul:
+    push    de
+    ld      hl, #0
+    ld      e, #8
+__divmodxi_mulbit:
+    add     hl, hl
+    rla
+    jr      nc, __divmodxi_mulnext
+    add     hl, bc
+    adc     a, #0
+__divmodxi_mulnext:
+    dec     e
+    jr      nz, __divmodxi_mulbit
+    pop     de
     ret
