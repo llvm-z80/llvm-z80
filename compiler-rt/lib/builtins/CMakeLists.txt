@@ -1119,6 +1119,7 @@ set(z80_SOURCES
   z80/z80/modff.S
   z80/z80/modhi3.S
   z80/z80/muldi3.S
+  z80/z80/mulhf3.S
   z80/z80/mulhi3.S
   z80/z80/mulhisi3.S
   z80/z80/mulsf3.S
