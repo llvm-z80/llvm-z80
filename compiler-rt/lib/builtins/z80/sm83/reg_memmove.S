@@ -16,7 +16,33 @@ ___reg_memmove:
     sub     c
     ld      a, d
     sbc     a, b
-    jp      c, ___reg_memcpy    ; dst < src copies upward
+    jr      nc, ___reg_memmove_down
+    ; dst < src copies upward.
+    push    bc
+    ld      b, h
+    ld      c, l            ; BC = n
+    pop     hl              ; HL = src
+    srl     b
+    rr      c
+    inc     b
+    inc     c
+    jr      c, ___reg_memmove_fwd_half
+    jr      ___reg_memmove_fwd_next
+___reg_memmove_fwd_loop:
+    ld      a, (hl+)
+    ld      (de), a
+    inc     de
+___reg_memmove_fwd_half:
+    ld      a, (hl+)
+    ld      (de), a
+    inc     de
+___reg_memmove_fwd_next:
+    dec     c
+    jr      nz, ___reg_memmove_fwd_loop
+    dec     b
+    jr      nz, ___reg_memmove_fwd_loop
+    ret
+___reg_memmove_down:
     ; Copy downward from the last byte of each region.
     push    hl
     ld      h, b
@@ -34,19 +60,19 @@ ___reg_memmove:
     rr      c
     inc     b
     inc     c
-    jr      c, ___reg_memmove_half
-    jr      ___reg_memmove_next
-___reg_memmove_loop:
+    jr      c, ___reg_memmove_down_half
+    jr      ___reg_memmove_down_next
+___reg_memmove_down_loop:
     ld      a, (de)
     dec     de
     ld      (hl-), a
-___reg_memmove_half:
+___reg_memmove_down_half:
     ld      a, (de)
     dec     de
     ld      (hl-), a
-___reg_memmove_next:
+___reg_memmove_down_next:
     dec     c
-    jr      nz, ___reg_memmove_loop
+    jr      nz, ___reg_memmove_down_loop
     dec     b
-    jr      nz, ___reg_memmove_loop
+    jr      nz, ___reg_memmove_down_loop
     ret

@@ -4,7 +4,7 @@
 ;===------------------------------------------------------------------------===;
 ;@ void __reg_memcpy(uint8_t *dst __reg(DE), const uint8_t *src __reg(BC), uint16_t n __reg(HL))
 ;@     requires
-;@         dst <= src || src + n <= dst;
+;@         dst + n <= src || src + n <= dst;
 ;@     modifies
 ;@         dst[0 .. n];
 ;@     ensures
