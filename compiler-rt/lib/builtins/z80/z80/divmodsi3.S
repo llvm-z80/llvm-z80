@@ -4,9 +4,9 @@
     .globl  ___umodsi3
     .globl  ___divsi3
     .globl  ___modsi3
-    .globl  __udivmodsi
-    .globl  __divmodsi_abs
-    .globl  __divmodsi_neg
+    .globl  __compiler_rt_udivmodsi
+    .globl  __compiler_rt_divmodsi_abs
+    .globl  __compiler_rt_divmodsi_neg
 ;===------------------------------------------------------------------------===;
 ;@ uint32_t __udivsi3(uint32_t a, uint32_t b)
 ;@     requires
@@ -87,10 +87,10 @@ __divmodsi_sign:
     and     #0x80
     or      c
     ld      c, a            ; bit 7: negate the result
-    call    __divmodsi_abs
+    call    __compiler_rt_divmodsi_abs
 __divmodsi_go:
     push    bc
-    call    __udivmodsi
+    call    __compiler_rt_udivmodsi
     pop     af              ; F = mode: carry = bit 0, S = bit 7
     jr      nc, __divmodsi_q
     push    iy
@@ -98,12 +98,12 @@ __divmodsi_go:
     ld      d, b
     ld      e, c
 __divmodsi_q:
-    call    m, __divmodsi_neg
+    call    m, __compiler_rt_divmodsi_neg
     pop     ix
     ret
 
 ; Replace the dividend and the divisor with their magnitudes. Preserves C.
-__divmodsi_abs:
+__compiler_rt_divmodsi_abs:
     bit     7, 7(ix)
     jr      z, __divmodsi_absn
     xor     a
@@ -125,7 +125,7 @@ __divmodsi_absn:
     ; fall through
 
 ; Negate HLDE. Preserves C.
-__divmodsi_neg:
+__compiler_rt_divmodsi_neg:
     xor     a
     ld      b, a
     sub     e
@@ -143,7 +143,7 @@ __divmodsi_neg:
 
 ; HL:DE = dividend, IX+4..IX+7 = divisor
 ; HL:DE = quotient, IY:BC = remainder
-__udivmodsi:
+__compiler_rt_udivmodsi:
     ld      a, 6(ix)
     or      7(ix)
     jr      nz, __udivmodsi_big

@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
     .globl  ___udivmodsi4
-    .globl  __udivmodsi_store
+    .globl  __compiler_rt_udivmodsi_store
 ;===------------------------------------------------------------------------===;
 ;@ uint32_t __udivmodsi4(uint32_t a, uint32_t b, uint32_t *rem)
 ;@     requires
@@ -20,9 +20,9 @@
 ;===------------------------------------------------------------------------===;
 ___udivmodsi4:
     push    af
-    call    __udivmodsi
+    call    __compiler_rt_udivmodsi
 ; Store the remainder and return DE:BC.
-__udivmodsi_store:
+__compiler_rt_udivmodsi_store:
     push    de
     push    bc
     ldhl    sp, #12

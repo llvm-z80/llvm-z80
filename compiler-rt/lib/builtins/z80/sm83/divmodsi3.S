@@ -4,10 +4,10 @@
     .globl  ___umodsi3
     .globl  ___divsi3
     .globl  ___modsi3
-    .globl  __udivmodsi
-    .globl  __divmodsi_abs
-    .globl  __divmodsi_neg
-    .globl  __divmodsi_neg_slot
+    .globl  __compiler_rt_udivmodsi
+    .globl  __compiler_rt_divmodsi_abs
+    .globl  __compiler_rt_divmodsi_neg
+    .globl  __compiler_rt_divmodsi_neg_slot
 ;===------------------------------------------------------------------------===;
 ;@ uint32_t __udivsi3(uint32_t a, uint32_t b)
 ;@     requires
@@ -23,7 +23,7 @@
 ;===------------------------------------------------------------------------===;
 ___udivsi3:
     push    af
-    call    __udivmodsi
+    call    __compiler_rt_udivmodsi
     pop     af
     pop     hl
     add     sp, #4          ; drop b
@@ -43,7 +43,7 @@ ___udivsi3:
 ;===------------------------------------------------------------------------===;
 ___umodsi3:
     push    af
-    call    __udivmodsi
+    call    __compiler_rt_udivmodsi
     pop     af
     pop     hl
     pop     bc
@@ -68,11 +68,11 @@ ___divsi3:
     ld      a, (hl)
     xor     d
     push    af              ; bit 7 = sign of the quotient
-    call    __divmodsi_abs
-    call    __udivmodsi
+    call    __compiler_rt_divmodsi_abs
+    call    __compiler_rt_udivmodsi
     pop     af
     add     a, a
-    call    c, __divmodsi_neg
+    call    c, __compiler_rt_divmodsi_neg
     pop     hl
     add     sp, #4          ; drop b
     jp      (hl)
@@ -93,8 +93,8 @@ ___divsi3:
 ___modsi3:
     ld      a, d
     push    af              ; bit 7 = sign of the remainder
-    call    __divmodsi_abs
-    call    __udivmodsi
+    call    __compiler_rt_divmodsi_abs
+    call    __compiler_rt_udivmodsi
     pop     af
     pop     hl
     pop     bc
@@ -103,7 +103,7 @@ ___modsi3:
     add     a, a
     ret     nc
 ; DE:BC = -DE:BC
-__divmodsi_neg:
+__compiler_rt_divmodsi_neg:
     xor     a
     sub     c
     ld      c, a
@@ -118,14 +118,14 @@ __divmodsi_neg:
     ld      d, a
     ret
 ; Make a and b positive.
-__divmodsi_abs:
+__compiler_rt_divmodsi_abs:
     bit     7, d
-    call    nz, __divmodsi_neg
+    call    nz, __compiler_rt_divmodsi_neg
     ldhl    sp, #9
     bit     7, (hl)
     ret     z
 ; Negate the stack slot of b.
-__divmodsi_neg_slot:
+__compiler_rt_divmodsi_neg_slot:
     ldhl    sp, #6
     xor     a
     sub     (hl)
@@ -142,7 +142,7 @@ __divmodsi_neg_slot:
     ret
 ; DE:BC = a, SP+6 = b
 ; DE:BC = quotient, SP+6 = remainder
-__udivmodsi:
+__compiler_rt_udivmodsi:
     ldhl    sp, #8
     ld      a, (hl+)
     or      (hl)

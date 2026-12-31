@@ -27,13 +27,13 @@ ___divmodsi4:
     add     a, a
     ld      a, l
     push    af              ; bit 7 = sign of the quotient, carry = of the remainder
-    call    __divmodsi_abs
-    call    __udivmodsi
+    call    __compiler_rt_divmodsi_abs
+    call    __compiler_rt_udivmodsi
     pop     af
     push    af
-    call    c, __divmodsi_neg_slot
+    call    c, __compiler_rt_divmodsi_neg_slot
     pop     af
     push    af
     add     a, a
-    call    c, __divmodsi_neg
-    jp      __udivmodsi_store
+    call    c, __compiler_rt_divmodsi_neg
+    jp      __compiler_rt_udivmodsi_store

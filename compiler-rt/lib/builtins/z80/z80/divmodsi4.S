@@ -23,11 +23,11 @@ ___divmodsi4:
     ld      ix, #0
     add     ix, sp
     ld      a, h
-    push    af              ; -1(ix): remainder sign
+    push    af                          ; -1(ix): remainder sign
     xor     7(ix)
-    push    af              ; -3(ix): quotient sign
-    call    __divmodsi_abs
-    call    __udivmodsi     ; HLDE = |quotient|, IY:BC = |remainder|
+    push    af                          ; -3(ix): quotient sign
+    call    __compiler_rt_divmodsi_abs
+    call    __compiler_rt_udivmodsi     ; HLDE = |quotient|, IY:BC = |remainder|
     push    hl
     push    de
     push    iy
@@ -35,7 +35,7 @@ ___divmodsi4:
     ld      d, b
     ld      e, c
     bit     7, -1(ix)
-    call    nz, __divmodsi_neg
+    call    nz, __compiler_rt_divmodsi_neg
     ld      b, h
     ld      c, l
     ld      l, 8(ix)
@@ -50,7 +50,7 @@ ___divmodsi4:
     pop     de
     pop     hl
     bit     7, -3(ix)
-    call    nz, __divmodsi_neg
+    call    nz, __compiler_rt_divmodsi_neg
     ld      sp, ix
     pop     ix
     ret

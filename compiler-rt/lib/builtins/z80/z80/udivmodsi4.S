@@ -21,7 +21,7 @@ ___udivmodsi4:
     push    ix
     ld      ix, #0
     add     ix, sp
-    call    __udivmodsi
+    call    __compiler_rt_udivmodsi
     push    hl
     ld      l, 8(ix)
     ld      h, 9(ix)
