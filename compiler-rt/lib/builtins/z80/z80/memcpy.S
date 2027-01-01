@@ -1,7 +1,6 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
     .area   _CODE
     .globl  _memcpy
-    .globl  ___memcpy
 ;===------------------------------------------------------------------------===;
 ;@ uint8_t *memcpy(uint8_t *dst, const uint8_t *src, uint16_t n)
 ;@     requires
@@ -16,7 +15,6 @@
 ;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
 _memcpy:
-___memcpy:
     pop     iy                  ; IY = return address
     pop     bc                  ; BC = n
     push    hl

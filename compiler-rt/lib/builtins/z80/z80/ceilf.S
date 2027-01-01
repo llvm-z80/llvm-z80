@@ -6,10 +6,9 @@
 ;@     ensures
 ;@         same(result, ceilf(x));
 ;@     tests
-;@         samples 1500000000;
+;@         prove unroll 9;
 ;===------------------------------------------------------------------------===;
 _ceilf:
-    ld      b, h                ; B = sign
     ld      a, l
     rlca
     ld      a, h
@@ -18,15 +17,16 @@ _ceilf:
     ret     nc                  ; |x| >= 2^23, infinity or NaN
     sub     #127
     jr      c, __ceilf_small    ; |x| < 1
+#ifdef __OPTIMIZE_SIZE__
+    ld      c, h            ; C = sign
     cpl
-    add     a, #23              ; A = number of fraction bits - 1
+    add     a, #23          ; A = number of fraction bits - 1
     ; Move whole fraction bytes out of E. Bit 0 of E records a nonzero byte.
 __ceilf_byte:
     cp      #8
     jr      c, __ceilf_bit
-    ld      c, a
-    ld      a, e
-    or      a
+    inc     e
+    dec     e
     ld      e, d
     ld      d, l
     ld      l, h
@@ -34,38 +34,31 @@ __ceilf_byte:
     jr      z, __ceilf_next
     set     0, e
 __ceilf_next:
-    ld      a, c
     sub     #8
     jr      __ceilf_byte
 __ceilf_bit:
-    ld      c, a
-    inc     c
+    ld      b, a
+    inc     b
     ld      a, #0xFF
 __ceilf_mask:
     add     a, a
-    dec     c
-    jr      nz, __ceilf_mask
-    ld      c, a                ; C = the integer bits of E
-    bit     7, b
-    jr      nz, __ceilf_down    ; x < 0
-    cpl
+    djnz    __ceilf_mask
+    ld      b, a                ; B = the integer bits of E
     and     e
-    jr      z, __ceilf_back     ; no fraction
-    ld      a, c
-    cpl
-    or      e
-    inc     a                   ; clear the fraction and add one
+    cp      e
     ld      e, a
-    jr      nz, __ceilf_back
+    jr      z, __ceilf_back     ; no fraction
+    bit     7, c
+    jr      nz, __ceilf_back    ; x < 0
+    ; Step to the next integer away from zero.
+    sub     b
+    ld      e, a
+    jr      c, __ceilf_back
     inc     d
     jr      nz, __ceilf_back
     inc     l
     jr      nz, __ceilf_back
     inc     h
-    jr      __ceilf_back
-__ceilf_down:
-    and     e
-    ld      e, a
 __ceilf_back:
     ; Move the bytes back, filling the fraction bytes with zero.
     ld      a, h
@@ -76,23 +69,90 @@ __ceilf_back:
     ld      d, e
     ld      e, a
     jr      __ceilf_back
+#else
+    ld      c, a            ; C = number of integer bits in the mantissa
+    ; The boundary between integer and fraction bits falls in a single byte.
+    cpl
+    and     #7
+    ld      b, a                ; B = number of fraction bits in that byte
+    ld      a, #0xFF
+    jr      z, __ceilf_sign
+__ceilf_mask:
+    add     a, a
+    djnz    __ceilf_mask
+__ceilf_sign:
+    ld      b, a                ; B = the integer bits of that byte
+    bit     7, h
+    jr      nz, __ceilf_clear   ; x < 0
+    ; Carry into the integer bits if any fraction bit is set.
+    bit     4, c
+    jr      nz, __ceilf_up_e
+    bit     3, c
+    jr      nz, __ceilf_up_d
+    ld      a, d
+    or      e
+    add     a, #0xFF
+    ld      a, b
+    cpl
+    adc     a, l
+    ld      l, a
+    jr      c, __ceilf_carry_h
+    jr      __ceilf_clear
+__ceilf_up_d:
+    ld      a, e
+    add     a, #0xFF
+    ld      a, b
+    cpl
+    adc     a, d
+    ld      d, a
+    jr      c, __ceilf_carry_l
+    jr      __ceilf_clear
+__ceilf_up_e:
+    ld      a, b
+    cpl
+    add     a, e
+    ld      e, a
+    jr      nc, __ceilf_clear
+    inc     d
+    jr      nz, __ceilf_clear
+__ceilf_carry_l:
+    inc     l
+    jr      nz, __ceilf_clear
+__ceilf_carry_h:
+    inc     h
+__ceilf_clear:
+    ; Clear the fraction bits.
+    bit     4, c
+    jr      nz, __ceilf_clear_e
+    ld      e, #0
+    bit     3, c
+    jr      nz, __ceilf_clear_d
+    ld      d, #0
+    ld      a, b
+    and     l
+    ld      l, a
+    ret
+__ceilf_clear_d:
+    ld      a, b
+    and     d
+    ld      d, a
+    ret
+__ceilf_clear_e:
+    ld      a, b
+    and     e
+    ld      e, a
+    ret
+#endif
 __ceilf_small:
-    bit     7, b
-    jr      nz, __ceilf_zero    ; -1 < x <= -0
     ld      a, h
+    add     a, a
     or      l
     or      d
     or      e
-    jr      z, __ceilf_zero     ; +0
-    ld      hl, #0x3F80         ; 0 < x < 1
+    ret     z               ; +0 or -0
     ld      de, #0
-    ret
-__ceilf_zero:
-    ld      a, h
-    and     #0x80
-    ld      h, a
-    xor     a
-    ld      l, a
-    ld      d, a
-    ld      e, a
+    bit     7, h
+    ld      hl, #0x3F80
+    ret     z               ; 0 < x < 1
+    ld      hl, #0x8000
     ret

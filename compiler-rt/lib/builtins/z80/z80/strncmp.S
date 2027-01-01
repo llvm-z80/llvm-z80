@@ -1,45 +1,39 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strncmp
-
+    .area   _CODE
+    .globl  _strncmp
 ;===------------------------------------------------------------------------===;
-; _strncmp - Compare two strings up to n bytes
-;
-; Input:  HL = str1, DE = str2, stack = n (i16)
-; Output: DE = negative/zero/positive
+;@ int16_t strncmp(const uint8_t *a, const uint8_t *b, uint16_t n)
+;@     ensures
+;@         (result < 0) == (strncmp((const char *)a, (const char *)b, n) < 0);
+;@         (result > 0) == (strncmp((const char *)a, (const char *)b, n) > 0);
+;@     tests
+;@         samples 1000000;
+;@         a, b in string(0 .. 300);
+;@         n in 0 .. 600;
+;@         example a = "abc", b = "abc", n = 0xFFFF;
 ;===------------------------------------------------------------------------===;
 _strncmp:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	ld	c, 4(ix)	; BC = n
-	ld	b, 5(ix)
-_strncmp_loop:
-	ld	a, b
-	or	c
-	jr	z, _strncmp_eq	; n exhausted, strings equal so far
-	ld	a, (de)		; A = *str2, so the compare can use (HL) directly
-	cp	(hl)		; zero if equal, carry if *str2 < *str1
-	jr	nz, _strncmp_diff
-	or	a		; A is *str2, equal to *str1; zero ends both
-	jr	z, _strncmp_eq
-	inc	hl
-	inc	de
-	dec	bc
-	jr	_strncmp_loop
-_strncmp_eq:
-	ld	de, #0
-	jr	_strncmp_ret
-_strncmp_diff:
-	jr	c, _strncmp_greater	; *str2 < *str1, so str1 sorts after
-	ld	de, #0xFFFF
-	jr	_strncmp_ret
-_strncmp_greater:
-	ld	de, #1
-_strncmp_ret:
-	pop	ix
-	pop	bc		; save return address
-	inc	sp
-	inc	sp		; callee-cleanup: skip 2 bytes of stack args
-	push	bc
-	ret
+    pop     iy                  ; IY = return address
+    pop     bc                  ; BC = n
+    ex      de, hl              ; DE = a, HL = b
+    ld      a, b
+    or      c
+    jr      z, __strncmp_equal  ; n = 0
+__strncmp_loop:
+    ld      a, (de)
+    inc     de
+    cpi
+    jr      nz, __strncmp_diff
+    jp      po, __strncmp_equal
+    or      a
+    jp      nz, __strncmp_loop
+__strncmp_equal:
+    ld      de, #0
+    jp      (iy)
+__strncmp_diff:
+    dec     hl
+    sub     (hl)
+    ld      e, a
+    sbc     a, a
+    ld      d, a
+    jp      (iy)

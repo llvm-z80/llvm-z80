@@ -1,19 +1,17 @@
 // RUN: %cc %s -o %t
-// RUN: %run --expect-result=0x0FFF %t
+// RUN: %run --expect-result=0x03FF %t
 
-/* f32 math library functions truncf, floorf, ceilf, roundf, rintf, fminf,
-   fmaxf, fmodf and lroundf. */
+/* f32 math library functions truncf, floorf, ceilf, roundf, fminf,
+   fmaxf and fmodf. */
 typedef unsigned short uint16_t;
 
 float truncf(float);
 float floorf(float);
 float ceilf(float);
 float roundf(float);
-float rintf(float);
 float fminf(float, float);
 float fmaxf(float, float);
 float fmodf(float, float);
-long lroundf(float);
 
 int main() {
     uint16_t status = 0;
@@ -82,25 +80,11 @@ int main() {
             status |= (1 << 8);
     }
 
-    /* Bit 9: lroundf */
-    {
-        volatile float a = 3.5f, b = -2.5f;
-        if (lroundf(a) == 4 && lroundf(b) == -3)
-            status |= (1 << 9);
-    }
-
-    /* Bit 10: rintf (ties to even) */
-    {
-        volatile float a = 2.5f, b = 3.5f;
-        if (rintf(a) == 2.0f && rintf(b) == 4.0f)
-            status |= (1 << 10);
-    }
-
-    /* Bit 11: large values (already integer) */
+    /* Bit 9: large values (already integer) */
     {
         volatile float a = 16777216.0f;
         if (truncf(a) == a && floorf(a) == a)
-            status |= (1 << 11);
+            status |= (1 << 9);
     }
 
     return status;

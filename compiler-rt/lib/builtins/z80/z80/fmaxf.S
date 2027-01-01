@@ -1,96 +1,72 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _fmaxf
-
+    .area   _CODE
+    .globl  _fmaxf
+    .globl  _fmaximum_numf
 ;===------------------------------------------------------------------------===;
-; _fmaxf - Return maximum of two floats
-;
-; Input:  HLDE = a, stack = b  (callee-cleanup for b)
-; Output: HLDE = fmax(a, b)
-;         If one is NaN, return the other.
-;
-; Uses ___cmpsf2 (callee-cleanup, returns DE: -1/0/+1).
+;@ float fmaximum_numf(float a, float b)
+;@     ensures
+;@         a != a ? same(result, b)
+;@         : b != b ? same(result, a)
+;@         : same(result, a > b ? a : b > a ? b : signbit(a) ? b : a);
+;@     tests
+;@         prove;
 ;===------------------------------------------------------------------------===;
+_fmaximum_numf:
 _fmaxf:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-
-	; Save a below IX
-	push	hl		; IX-2: a_L, IX-1: a_H
-	push	de		; IX-4: a_E, IX-3: a_D
-
-	; --- NaN check: a ---
-	ld	a, h
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __fmaxf_a_ok
-	bit	7, l
-	jr	z, __fmaxf_a_ok
-	ld	a, l
-	and	#0x7F
-	or	d
-	or	e
-	jr	nz, __fmaxf_ret_b	; a is NaN → return b
-__fmaxf_a_ok:
-
-	; --- NaN check: b ---
-	ld	a, 7(ix)
-	and	#0x7F
-	cp	#0x7F
-	jr	nz, __fmaxf_cmp
-	bit	7, 6(ix)
-	jr	z, __fmaxf_cmp
-	ld	a, 6(ix)
-	and	#0x7F
-	or	5(ix)
-	or	4(ix)
-	jr	nz, __fmaxf_ret_a	; b is NaN → return a
-
-__fmaxf_cmp:
-	; Push b copy for cmpsf2
-	ld	b, 7(ix)
-	ld	c, 6(ix)
-	push	bc
-	ld	b, 5(ix)
-	ld	c, 4(ix)
-	push	bc
-	; Reload a
-	ld	h, -1(ix)
-	ld	l, -2(ix)
-	ld	d, -3(ix)
-	ld	e, -4(ix)
-	call	___cmpsf2	; callee-cleanup, DE = result
-	; DE: -1 if a<b, 0 if a==b, +1 if a>b
-	bit	7, d
-	jr	z, __fmaxf_age	; a >= b (DE >= 0)
-	; a < b → return b
-	jr	__fmaxf_ret_b
-
-__fmaxf_age:
-	; a >= b: if a > b return a, if a == b return a (either is fine)
-	jr	__fmaxf_ret_a
-
-__fmaxf_ret_b:
-	ld	h, 7(ix)
-	ld	l, 6(ix)
-	ld	d, 5(ix)
-	ld	e, 4(ix)
-	jr	__fmaxf_done
-
-__fmaxf_ret_a:
-	ld	h, -1(ix)
-	ld	l, -2(ix)
-	ld	d, -3(ix)
-	ld	e, -4(ix)
-
-__fmaxf_done:
-	ld	sp, ix
-	pop	ix
-	pop	bc		; return address
-	inc	sp
-	inc	sp
-	inc	sp
-	inc	sp
-	push	bc
-	ret
+    pop     iy              ; IY = return address
+    pop     bc              ; BC = low half of b
+    ex      (sp), hl
+    ex      de, hl          ; DE = high half of b, HL = low half of a
+    ld      a, l
+    sub     c
+    ld      a, h
+    sbc     a, b
+    ex      (sp), hl        ; HL = high half of a
+    ld      a, l
+    sbc     a, e
+    ld      a, h
+    sbc     a, d
+    ; Carry means a < b, which a negative sign reverses.
+    ld      a, h
+    jr      nc, __fmaxf_sign
+    ld      a, d
+    cpl
+__fmaxf_sign:
+    add     a, a
+    jr      nc, __fmaxf_take_a
+    ; Return b unless b is NaN.
+    ld      a, e
+    add     a, a
+    ld      a, d
+    adc     a, a
+    inc     a
+    jr      nz, __fmaxf_b
+    ld      a, e
+    add     a, a
+    or      b
+    or      c
+    jr      z, __fmaxf_b        ; infinity
+__fmaxf_a:
+    pop     de
+    jp      (iy)
+__fmaxf_take_a:
+    ; Return a unless a is NaN.
+    ld      a, l
+    add     a, a
+    ld      a, h
+    adc     a, a
+    inc     a
+    jr      nz, __fmaxf_a
+    ld      a, l
+    add     a, a
+    ex      (sp), hl
+    or      h
+    or      l
+    ex      (sp), hl
+    jr      z, __fmaxf_a        ; infinity
+__fmaxf_b:
+    pop     af
+    ex      de, hl
+    ld      d, b
+    ld      e, c
+    jp      (iy)

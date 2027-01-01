@@ -6,7 +6,7 @@
 ;@     ensures
 ;@         same(result, roundf(x));
 ;@     tests
-;@         samples 1500000000;
+;@         prove unroll 9;
 ;===------------------------------------------------------------------------===;
 _roundf:
     ld      a, e
@@ -18,61 +18,62 @@ _roundf:
     sub     #126
     jr      c, __roundf_zero    ; |x| < 0.5
     jr      z, __roundf_one     ; 0.5 <= |x| < 1
+    ; The 0.5 bit is bit 23 - A of the mantissa.
+    ld      h, a
     cpl
-    add     a, #24              ; A = number of fraction bits - 1
-    ; Move whole fraction bytes out of C.
-__roundf_byte:
-    cp      #8
-    jr      c, __roundf_bit
-    ld      c, b
-    ld      b, e
-    ld      e, d
-    ld      d, #0
-    sub     #8
-    jr      __roundf_byte
-__roundf_bit:
-    ld      l, #1
-    or      a
-    jr      z, __roundf_round
-__roundf_shift:
-    sla     l
-    dec     a
-    jr      nz, __roundf_shift
-__roundf_round:
-    ; L = the one-half bit of C.
-    ld      a, l
+    and     #7
+    ld      l, a
+    inc     l
+    xor     a
+    scf
+__roundf_half:
+    rla
+    dec     l
+    jr      nz, __roundf_half
+    ld      l, a            ; L = the 0.5 bit within that byte
     add     a, a
-    dec     a
-    ld      h, a                ; H = the fraction bits of C
-    ld      a, c
-    and     l
-    jr      z, __roundf_down    ; below one half
-    ld      a, c
-    or      h
-    inc     a                   ; clear the fraction and add one
-    ld      c, a
-    jr      nz, __roundf_back
-    inc     b
-    jr      nz, __roundf_back
-    inc     e
-    jr      nz, __roundf_back
-    inc     d
-    jr      __roundf_back
-__roundf_down:
-    ld      a, h
     cpl
-    and     c
+    inc     a               ; A = the integer bits of that byte
+    bit     4, h
+    jr      nz, __roundf_c
+    bit     3, h
+    ld      h, a            ; H = the integer bits of that byte
+    jr      nz, __roundf_b
+    ld      a, e
+    add     a, l
+    jr      nc, __roundf_clear_e
+    inc     d
+__roundf_clear_e:
+    and     h
+    ld      e, a
+    ld      bc, #0
+    ret
+__roundf_b:
+    ld      a, b
+    add     a, l
+    jr      nc, __roundf_clear_b
+    inc     e
+    jr      nz, __roundf_clear_b
+    inc     d
+__roundf_clear_b:
+    and     h
+    ld      b, a
+    ld      c, #0
+    ret
+__roundf_c:
+    ld      h, a
+    ld      a, c
+    add     a, l
+    jr      nc, __roundf_clear_c
+    inc     b
+    jr      nz, __roundf_clear_c
+    inc     e
+    jr      nz, __roundf_clear_c
+    inc     d
+__roundf_clear_c:
+    and     h
     ld      c, a
-__roundf_back:
-    ; Move the bytes back, filling the fraction bytes with zero.
-    ld      a, d
-    or      a
-    ret     nz
-    ld      d, e
-    ld      e, b
-    ld      b, c
-    ld      c, a
-    jr      __roundf_back
+    ret
 __roundf_one:
     ld      e, #0x80        ; D is already right for 1.0
     ld      bc, #0

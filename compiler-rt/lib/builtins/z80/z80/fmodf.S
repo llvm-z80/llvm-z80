@@ -13,209 +13,157 @@
 ;@         example a = 6.0f, b = -3.0f;
 ;===------------------------------------------------------------------------===;
 _fmodf:
-    push    ix
-    ld      ix, #0
-    add     ix, sp
-    push    hl
-    push    de
-    dec     sp
-    ; 4(ix) to 7(ix) = b, -4(ix) to -1(ix) = a, -5(ix) = s
-    ld      a, 7(ix)
-    add     a, a
-    or      6(ix)
-    or      5(ix)
-    or      4(ix)
-    jp      z, __fmodf_nan      ; b = 0
+    pop     iy                  ; IY = return address
+    pop     bc                  ; BC = low half of b
     ld      a, l
     rlca
     ld      a, h
-    rla
+    rla                         ; A = exponent of a
     inc     a
     jp      z, __fmodf_nan      ; a is infinite or NaN
-    ld      a, 6(ix)
-    rlca
-    ld      a, 7(ix)
-    rla
-    inc     a
-    jr      nz, __fmodf_cmp
-    ld      a, 6(ix)
-    add     a, a
-    or      5(ix)
-    or      4(ix)
-    jp      nz, __fmodf_nan     ; b is NaN
-__fmodf_cmp:
-    ; Compare |a| with |b|.
-    ld      a, 7(ix)
-    and     #0x7F
-    ld      b, a
-    res     7, h
-    ld      a, e
-    sub     4(ix)
-    ld      c, a
-    ld      a, d
-    sbc     a, 5(ix)
-    ld      e, a
-    ld      a, l
-    sbc     a, 6(ix)
-    ld      d, a
-    ld      a, h
-    sbc     a, b
-    jp      c, __fmodf_a        ; |a| < |b|
-    or      c
-    or      e
-    or      d
-    jp      z, __fmodf_zero     ; |a| = |b|
-    ; Unpack b into 4(ix) to 6(ix) with the hidden bit at the top, and the
-    ; exponent of b into 7(ix). A subnormal b takes exponent 1 and is shifted up
-    ; to the hidden bit by s places.
-    ld      a, 6(ix)
-    rlca
-    ld      a, 7(ix)
-    rla                     ; A = exponent of b
-    ld      c, #0
-    set     7, 6(ix)
-    or      a
-    jr      nz, __fmodf_bdone
-    res     7, 6(ix)
-    inc     a
-__fmodf_bnorm:
-    bit     7, 6(ix)
-    jr      nz, __fmodf_bdone
-    sla     4(ix)
-    rl      5(ix)
-    rl      6(ix)
-    inc     c
-    jr      __fmodf_bnorm
-__fmodf_bdone:
-    ld      7(ix), a
-    ld      -5(ix), c
-    ; Unpack a into H:L:D:E the same way, without shifting a subnormal.
-    ld      e, -4(ix)
-    ld      d, -3(ix)
-    ld      l, -2(ix)
-    ld      a, l
-    rlca
-    ld      a, -1(ix)
-    rla                     ; A = exponent of a
-    set     7, l
-    or      a
-    jr      nz, __fmodf_adone
-    res     7, l
-    inc     a
-__fmodf_adone:
-    ld      h, #0
-    ; BC = exponent of a - exponent of b + s
-    sub     7(ix)
-    add     a, c
-    ld      c, a
-    ld      a, #0
-    adc     a, a
-    ld      b, a
-    ; Long division keeping only the remainder: subtract b when b fits,
-    ; and repeat after a shift BC more times.
-__fmodf_loop:
-    ld      a, h
-    or      a
-    jr      nz, __fmodf_sub     ; 2^24 or more, above b
-    ld      a, l
-    cp      6(ix)
-    jr      nz, __fmodf_fit
-    ld      a, d
-    cp      5(ix)
-    jr      nz, __fmodf_fit
-    ld      a, e
-    cp      4(ix)
-__fmodf_fit:
-    jr      c, __fmodf_next     ; below b
-__fmodf_sub:
-    ld      a, e
-    sub     4(ix)
-    ld      e, a
-    ld      a, d
-    sbc     a, 5(ix)
-    ld      d, a
-    ld      a, l
-    sbc     a, 6(ix)
-    ld      l, a
-    ld      h, #0
-    or      d
-    or      e
-    jp      z, __fmodf_zero
-__fmodf_next:
-    ld      a, b
-    or      c
-    jr      z, __fmodf_done
-    dec     bc
-    sla     e
-    rl      d
-    rl      l
-    rl      h
-    jr      __fmodf_loop
-__fmodf_done:
-    ld      a, -5(ix)
-    or      a
-    jr      nz, __fmodf_small
-    ld      b, 7(ix)
-    ; Shift the remainder up to the hidden bit while the exponent stays above 1.
-__fmodf_norm:
-    bit     7, l
-    jr      nz, __fmodf_pack
-    ld      a, b
+    set     7, l                ; the hidden bit
     dec     a
-    jr      z, __fmodf_pack
-    ld      b, a
-    sla     e
-    rl      d
-    rl      l
-    jr      __fmodf_norm
-__fmodf_small:
-    ; A subnormal b leaves a subnormal remainder. Shift the remainder down by s.
-    ld      b, a
-__fmodf_shr:
-    srl     l
-    rr      d
-    rr      e
-    djnz    __fmodf_shr
-__fmodf_pack:
-    bit     7, l
-    jr      nz, __fmodf_normal
-    ld      b, #0           ; subnormal
-__fmodf_normal:
+    jr      nz, __fmodf_a_done
+    res     7, l                ; a subnormal takes exponent 1
+    inc     a
+__fmodf_a_done:
+    ex      (sp), hl            ; HL = high half of b
+    push    de
+    ld      d, a                ; D = exponent of a
+    ld      e, #0
     ld      a, l
-    add     a, a            ; drop the hidden bit
+    rlca
+    ld      a, h
+    rla
+    ld      h, a                ; H = exponent of b
+    set     7, l                ; the hidden bit
+    or      a
+    jr      z, __fmodf_b_small
+    inc     a
+    jr      nz, __fmodf_b_done
+    ld      a, l
+    add     a, a
+    or      b
+    or      c
+    jr      nz, __fmodf_nan_pop ; b is NaN
+    jr      __fmodf_b_done
+__fmodf_b_small:
+    ; A subnormal b takes exponent 1 and is shifted up by E places.
+    res     7, l
+    inc     h
+    ld      a, l
+    or      b
+    or      c
+    jr      z, __fmodf_nan_pop  ; b = 0
+__fmodf_b_shift:
+    sla     c
+    rl      b
+    rl      l
+    inc     e
+    bit     7, l
+    jr      z, __fmodf_b_shift
+__fmodf_b_done:
+    ld      a, d
+    sub     h                   ; A = exponent of a - exponent of b
+    jr      c, __fmodf_a        ; |a| < |b|
+    ld      d, a
+    ld      a, l
+    ld      l, e
+    ex      (sp), hl            ; push the exponent of b and the shift
+    ld      e, c
+    ld      c, a
+    ld      a, b
+    ld      b, d
+    ld      d, a                ; C:DE = mantissa of b
+    push    hl
+    ld      hl, #4
+    add     hl, sp
+    ld      a, (hl)
+    pop     hl                  ; A:HL = mantissa of a
+    call    __fmodf_divide
+    ex      (sp), hl
+    ld      b, l
+    ex      (sp), hl            ; B = the shift
+    inc     b
+    dec     b
+    call    nz, __fmodf_divide
+    pop     bc                  ; B = exponent, C = the shift
+    ld      d, a
+    or      h
+    or      l
+    ld      a, d
+    jr      nz, __fmodf_down_start
+    ld      b, a                ; the remainder is 0
+    jr      __fmodf_pack
+__fmodf_down:
+    ; Undo the shift of a subnormal b.
+    srl     a
+    rr      h
+    rr      l
+    dec     c
+__fmodf_down_start:
+    inc     c
+    dec     c
+    jr      nz, __fmodf_down
+__fmodf_up:
+    ; Shift up to the hidden bit while the exponent stays above 1.
+    or      a
+    jp      m, __fmodf_pack
+    dec     b
+    jr      z, __fmodf_pack     ; subnormal
+    add     hl, hl
+    adc     a, a
+    jr      __fmodf_up
+__fmodf_pack:
+    add     a, a                ; drop the hidden bit
     srl     b
     rra
+    ex      de, hl
+    pop     hl                  ; H = sign of a
     ld      l, a
-    ld      a, -1(ix)
+    ld      a, h
     and     #0x80
     or      b
     ld      h, a
-    jr      __fmodf_ret
+    jp      (iy)
 __fmodf_a:
-    ld      e, -4(ix)
-    ld      d, -3(ix)
-    ld      l, -2(ix)
-    ld      h, -1(ix)
-    jr      __fmodf_ret
+    ; Bit 7 of L is the low bit of the exponent again.
+    add     a, h
+    rra
+    pop     de
+    pop     hl
+    jr      c, __fmodf_ret
+    res     7, l
+__fmodf_ret:
+    jp      (iy)
+__fmodf_nan_pop:
+    pop     hl
 __fmodf_nan:
+    pop     hl
     ld      hl, #0x7FC0
     ld      de, #0
-    jr      __fmodf_ret
-__fmodf_zero:
-    ld      a, -1(ix)
-    and     #0x80
-    ld      h, a
-    xor     a
-    ld      l, a
-    ld      d, a
-    ld      e, a
-__fmodf_ret:
-    ld      sp, ix
-    pop     ix
-    pop     bc
-    inc     sp
-    inc     sp
-    inc     sp
-    inc     sp
-    push    bc
+    jp      (iy)
+    ; Reduce A:HL modulo C:DE, then B times more after a shift up.
+__fmodf_divide:
+    inc     b
+    or      a
+    jr      __fmodf_subtract
+__fmodf_loop:
+    add     hl, hl
+    adc     a, a
+    jr      c, __fmodf_over
+__fmodf_subtract:
+    sbc     hl, de
+    sbc     a, c
+    jr      nc, __fmodf_next
+    add     hl, de
+    adc     a, c
+__fmodf_next:
+    djnz    __fmodf_loop
+    ret
+__fmodf_over:
+    or      a
+    sbc     hl, de
+    sbc     a, c
+    djnz    __fmodf_loop
     ret

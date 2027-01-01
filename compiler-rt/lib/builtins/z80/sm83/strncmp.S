@@ -1,49 +1,51 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strncmp
-
+    .area   _CODE
+    .globl  _strncmp
 ;===------------------------------------------------------------------------===;
-; _strncmp - Compare two strings up to n bytes
-;
-; Input:  DE = str1, BC = str2, stack = n (i16)
-; Output: BC = negative/zero/positive
-; Uses SUB (HL) for comparing bytes directly from memory.
+;@ int16_t strncmp(const uint8_t *a, const uint8_t *b, uint16_t n)
+;@     ensures
+;@         (result < 0) == (strncmp((const char *)a, (const char *)b, n) < 0);
+;@         (result > 0) == (strncmp((const char *)a, (const char *)b, n) > 0);
+;@     tests
+;@         samples 1000000;
+;@         a, b in string(0 .. 300);
+;@         n in 0 .. 600;
+;@         example a = "abc", b = "abc", n = 0xFFFF;
 ;===------------------------------------------------------------------------===;
-
 _strncmp:
-	; Load n from stack: [ret_addr(2), n_lo, n_hi]
-	ldhl	sp, #2
-	ld	a, (hl+)
-	ld	h, (hl)
-	ld	l, a		; HL = n
-	; Rearrange: DE=str1, HL=str2, BC=n
-	push	hl		; save n
-	ld	h, b
-	ld	l, c		; HL = str2
-	pop	bc		; BC = n
-_strncmp_loop:
-	ld	a, b
-	or	c
-	jr	z, _strncmp_eq	; n exhausted, strings equal so far
-	ld	a, (de)		; A = *str1
-	cp	(hl)		; zero if equal, carry if *str1 < *str2
-	jr	nz, _strncmp_diff
-	or	a		; A is still *str1; zero means both ended
-	jr	z, _strncmp_eq
-	inc	de
-	inc	hl
-	dec	bc
-	jr	_strncmp_loop
-_strncmp_eq:
-	ld	bc, #0
-	jr	_strncmp_ret
-_strncmp_diff:
-	jr	c, _strncmp_less
-	ld	bc, #1
-	jr	_strncmp_ret
-_strncmp_less:
-	ld	bc, #0xFFFF
-_strncmp_ret:
-	pop	hl		; return address
-	add	sp, #2		; callee-cleanup: skip 2 bytes of stack args
-	jp	(hl)
+    ldhl    sp, #2
+    ld      a, (hl+)
+    ld      h, (hl)
+    ld      l, c
+    ld      c, a
+    ld      a, b
+    ld      b, h                ; BC = n
+    ld      h, a                ; HL = b
+    inc     c
+    inc     b
+    jr      __strncmp_next
+__strncmp_loop:
+    ld      a, (de)
+    cp      (hl)
+    jr      nz, __strncmp_diff
+    or      a
+    jr      z, __strncmp_diff   ; both strings end
+    inc     de
+    inc     hl
+__strncmp_next:
+    dec     c
+    jr      nz, __strncmp_loop
+    dec     b
+    jr      nz, __strncmp_loop
+    ; BC = 0: equal
+    pop     hl              ; HL = return address
+    pop     af              ; n
+    jp      (hl)
+__strncmp_diff:
+    sub     (hl)
+    ld      c, a
+    sbc     a, a
+    ld      b, a
+    pop     hl              ; HL = return address
+    pop     af              ; n
+    jp      (hl)

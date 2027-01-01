@@ -1,47 +1,44 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strncpy
-
+    .area   _CODE
+    .globl  _strncpy
 ;===------------------------------------------------------------------------===;
-; _strncpy - Copy string with bound (pads with nulls)
-;
-; Input:  HL = dest, DE = src, stack = n (i16)
-; Output: DE = dest
+;@ uint8_t *strncpy(uint8_t *dst, const uint8_t *src, uint16_t n)
+;@     requires
+;@         dst + n <= src || src + n <= dst
+;@         || src + strlen((const char *)src) < dst;
+;@     modifies
+;@         dst[0 .. n];
+;@     ensures
+;@         result == dst;
+;@         forall(i, 0, n, dst[i] == old(i < strlen((const char *)src) ? src[i] : 0));
+;@     tests
+;@         samples 1000000;
+;@         src in string(0 .. 300);
+;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
 _strncpy:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	ld	c, 4(ix)	; BC = n
-	ld	b, 5(ix)
-	push	hl		; save dest
-	ex	de, hl		; HL = src, DE = dest
-_strncpy_loop:
-	ld	a, b
-	or	c
-	jr	z, _strncpy_done
-	ld	a, (hl)
-	ld	(de), a
-	or	a
-	jr	z, _strncpy_pad
-	inc	hl
-	inc	de
-	dec	bc
-	jr	_strncpy_loop
-_strncpy_pad:
-	inc	de
-	dec	bc
-	ld	a, b
-	or	c
-	jr	z, _strncpy_done
-	xor	a
-	ld	(de), a
-	jr	_strncpy_pad
-_strncpy_done:
-	pop	de		; DE = original dest
-	pop	ix
-	pop	bc		; save return address
-	inc	sp
-	inc	sp		; callee-cleanup: skip 2 bytes of stack args
-	push	bc
-	ret
+    pop     iy                  ; IY = return address
+    pop     bc                  ; BC = n
+    push    hl
+    ex      de, hl              ; HL = src, DE = dst
+    ld      a, b
+    or      c
+    jr      z, __strncpy_done   ; n = 0
+    xor     a
+__strncpy_loop:
+    cp      (hl)
+    ldi                         ; LDI keeps Z and clears P/V at the end
+    jr      z, __strncpy_pad
+    jp      pe, __strncpy_loop
+__strncpy_done:
+    pop     de                  ; DE = dst
+    jp      (iy)
+__strncpy_pad:
+    jp      po, __strncpy_done
+    ; Copy the terminator over the rest of dst.
+    ld      h, d
+    ld      l, e
+    dec     hl
+    ldir
+    pop     de              ; DE = dst
+    jp      (iy)

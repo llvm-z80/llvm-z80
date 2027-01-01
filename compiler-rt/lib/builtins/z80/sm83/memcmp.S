@@ -1,61 +1,48 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _memcmp
-
+    .area   _CODE
+    .globl  _memcmp
 ;===------------------------------------------------------------------------===;
-; ___memcmp_body - Compare memory blocks, shared body
-;
-; Input:  DE = ptr1, BC = ptr2, HL = size
-; Output: BC = negative / zero / positive
-;
-; SM83 can only compare A against (HL), so ptr2 moves there and ptr1 is read
-; through DE.
-;
-; The result carries the sign of an UNSIGNED byte comparison, so it comes from
-; the carry flag: sign-extending the difference would make 0x00 against 0xFF
-; positive.
-;===------------------------------------------------------------------------===;
-___memcmp_body:
-	ld	a, h
-	or	l
-	jr	z, ___memcmp_eq	; size == 0 compares equal
-	push	bc		; hold ptr2
-	ld	b, h
-	ld	c, l		; BC = size
-	pop	hl		; HL = ptr2
-___memcmp_loop:
-	ld	a, (de)		; A = *ptr1
-	cp	(hl)		; zero if equal, carry if *ptr1 < *ptr2
-	jr	nz, ___memcmp_diff
-	inc	de
-	inc	hl
-	dec	bc
-	ld	a, b
-	or	c
-	jr	nz, ___memcmp_loop
-___memcmp_eq:
-	ld	bc, #0
-	ret
-___memcmp_diff:
-	jr	c, ___memcmp_less
-	ld	bc, #1
-	ret
-___memcmp_less:
-	ld	bc, #0xFFFF
-	ret
-
-;===------------------------------------------------------------------------===;
-; _memcmp - Compare memory blocks, C entry point
-;
-; Input:  DE = ptr1, BC = ptr2, stack = size (i16)
-; Output: BC = negative / zero / positive
+;@ int16_t memcmp(const uint8_t *a, const uint8_t *b, uint16_t n)
+;@     ensures
+;@         (result < 0) == (memcmp(a, b, n) < 0);
+;@         (result > 0) == (memcmp(a, b, n) > 0);
+;@     tests
+;@         samples 1000000;
+;@         a, b in string(0 .. 600);
+;@         n in 0 .. 600;
 ;===------------------------------------------------------------------------===;
 _memcmp:
-	ldhl	sp, #2		; [ret addr(2), size]
-	ld	a, (hl+)
-	ld	h, (hl)
-	ld	l, a		; HL = size; DE and BC are already in place
-	call	___memcmp_body
-	pop	hl		; return address
-	add	sp, #2		; callee-cleanup: skip 2 bytes of stack args
-	jp	(hl)
+    ldhl    sp, #2
+    ld      a, (hl+)
+    ld      h, (hl)
+    ld      l, c
+    ld      c, a
+    ld      a, b
+    ld      b, h            ; BC = n
+    ld      h, a            ; HL = b
+    inc     c
+    inc     b
+    jr      __memcmp_next
+__memcmp_loop:
+    ld      a, (de)
+    cp      (hl)
+    jr      nz, __memcmp_diff
+    inc     de
+    inc     hl
+__memcmp_next:
+    dec     c
+    jr      nz, __memcmp_loop
+    dec     b
+    jr      nz, __memcmp_loop
+    ; BC = 0: equal
+    pop     hl              ; HL = return address
+    pop     af              ; n
+    jp      (hl)
+__memcmp_diff:
+    sub     (hl)
+    ld      c, a
+    sbc     a, a
+    ld      b, a
+    pop     hl              ; HL = return address
+    pop     af              ; n
+    jp      (hl)

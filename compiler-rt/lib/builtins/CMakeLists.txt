@@ -1082,8 +1082,6 @@ set(z80_SOURCES
   z80/z80/addsf3.S
   z80/z80/ashlsi3.S
   z80/z80/ashrsi3.S
-  z80/z80/bcmp.S
-  z80/z80/bzero.S
   z80/z80/call_iy.S
   z80/z80/ceilf.S
   z80/z80/cmphf2.S
@@ -1108,19 +1106,14 @@ set(z80_SOURCES
   z80/z80/floatxisf.S
   z80/z80/floorf.S
   z80/z80/fmaxf.S
-  z80/z80/fmaximum_numf.S
   z80/z80/fminf.S
-  z80/z80/fminimum_numf.S
   z80/z80/fmodf.S
-  z80/z80/lrintf.S
-  z80/z80/lroundf.S
   z80/z80/lshrsi3.S
   z80/z80/memchr.S
   z80/z80/memcmp.S
   z80/z80/memcpy.S
   z80/z80/memmove.S
   z80/z80/memset.S
-  z80/z80/modff.S
   z80/z80/modhi3.S
   z80/z80/muldi3.S
   z80/z80/mulhf3.S
@@ -1134,9 +1127,7 @@ set(z80_SOURCES
   z80/z80/reg_memcpy.S
   z80/z80/reg_memmove.S
   z80/z80/reg_memset.S
-  z80/z80/rintf.S
   z80/z80/roundf.S
-  z80/z80/stpcpy.S
   z80/z80/strcat.S
   z80/z80/strchr.S
   z80/z80/strcmp.S
@@ -1144,7 +1135,6 @@ set(z80_SOURCES
   z80/z80/strlen.S
   z80/z80/strncmp.S
   z80/z80/strncpy.S
-  z80/z80/strnlen.S
   z80/z80/truncf.S
   z80/z80/truncsfhf2.S
   z80/z80/udivhi3.S
@@ -1161,8 +1151,6 @@ set(sm83_SOURCES
   z80/sm83/addsf3.S
   z80/sm83/ashlsi3.S
   z80/sm83/ashrsi3.S
-  z80/sm83/bcmp.S
-  z80/sm83/bzero.S
   z80/sm83/call_hl.S
   z80/sm83/ceilf.S
   z80/sm83/cmpsf2.S
@@ -1183,19 +1171,14 @@ set(sm83_SOURCES
   z80/sm83/floatxisf.S
   z80/sm83/floorf.S
   z80/sm83/fmaxf.S
-  z80/sm83/fmaximum_numf.S
   z80/sm83/fminf.S
-  z80/sm83/fminimum_numf.S
   z80/sm83/fmodf.S
-  z80/sm83/lrintf.S
-  z80/sm83/lroundf.S
   z80/sm83/lshrsi3.S
   z80/sm83/memchr.S
   z80/sm83/memcmp.S
   z80/sm83/memcpy.S
   z80/sm83/memmove.S
   z80/sm83/memset.S
-  z80/sm83/modff.S
   z80/sm83/modhi3.S
   z80/sm83/muldi3.S
   z80/sm83/mulhi3.S
@@ -1208,9 +1191,7 @@ set(sm83_SOURCES
   z80/sm83/reg_memcpy.S
   z80/sm83/reg_memmove.S
   z80/sm83/reg_memset.S
-  z80/sm83/rintf.S
   z80/sm83/roundf.S
-  z80/sm83/stpcpy.S
   z80/sm83/strcat.S
   z80/sm83/strchr.S
   z80/sm83/strcmp.S
@@ -1218,7 +1199,6 @@ set(sm83_SOURCES
   z80/sm83/strlen.S
   z80/sm83/strncmp.S
   z80/sm83/strncpy.S
-  z80/sm83/strnlen.S
   z80/sm83/truncf.S
   z80/sm83/truncsfhf2.S
   z80/sm83/udivhi3.S

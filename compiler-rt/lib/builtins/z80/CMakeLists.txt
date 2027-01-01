@@ -55,8 +55,8 @@ find_program(SDAR sdar)
 if(SDAS AND SDAR)
   # Skip the functions that SDCC's library also defines.
   set(sdcc_functions
-    ceilf floorf memchr memcmp memcpy memmove memset modff strcat strchr strcmp
-    strcpy strlen strncmp strncpy strnlen)
+    ceilf floorf memchr memcmp memcpy memmove memset strcat strchr strcmp strcpy
+    strlen strncmp strncpy)
 
   file(GLOB incs ${src_dir}/*.inc)
   foreach(opt O2 Os)

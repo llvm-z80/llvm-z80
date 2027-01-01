@@ -1,43 +1,28 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _memchr
-
+    .area   _CODE
+    .globl  _memchr
 ;===------------------------------------------------------------------------===;
-; _memchr - Find byte in memory block
-;
-; Input:  HL = ptr, DE = byte (E = value), stack = size (i16)
-; Output: DE = pointer to byte, or 0 if not found
+;@ uint8_t *memchr(const uint8_t *s, int16_t c, uint16_t n)
+;@     ensures
+;@         result == (uint8_t *)memchr(s, (uint8_t)c, n);
+;@     tests
+;@         samples 1000000;
+;@         s in string(0 .. 600);
+;@         n in 0 .. 600;
+;@         example s = "abc", c = 'c', n = 0xFFFF;
 ;===------------------------------------------------------------------------===;
-
 _memchr:
-	push	ix
-	ld	ix, #0
-	add	ix, sp
-	ld	c, 4(ix)	; BC = size
-	ld	b, 5(ix)
-_memchr_loop:
-	ld	a, b
-	or	c
-	jr	z, _memchr_notfound
-	ld	a, (hl)
-	cp	e
-	jr	z, _memchr_found
-	inc	hl
-	dec	bc
-	jr	_memchr_loop
-_memchr_found:
-	ex	de, hl
-	pop	ix
-	pop	bc		; save return address
-	inc	sp
-	inc	sp		; callee-cleanup: skip 2 bytes of stack args
-	push	bc
-	ret
-_memchr_notfound:
-	ld	de, #0
-	pop	ix
-	pop	bc		; save return address
-	inc	sp
-	inc	sp		; callee-cleanup: skip 2 bytes of stack args
-	push	bc
-	ret
+    pop     iy                  ; IY = return address
+    pop     bc                  ; BC = n
+    ld      a, b
+    or      c
+    jr      z, __memchr_none    ; CPIR would take n = 0 as 65536
+    ld      a, e
+    cpir
+    ex      de, hl
+    dec     de                  ; DE = the last byte read
+    jr      z, __memchr_done
+__memchr_none:
+    ld      de, #0
+__memchr_done:
+    jp      (iy)

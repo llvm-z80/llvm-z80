@@ -1,37 +1,34 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strcat
-
+    .area   _CODE
+    .globl  _strcat
 ;===------------------------------------------------------------------------===;
-; _strcat - Concatenate strings
-;
-; Input:  DE = dest, BC = src
-; Output: BC = dest
-; Uses LDI A,(HL) for scanning dest end and copying src.
+;@ uint8_t *strcat(uint8_t *dst, const uint8_t *src)
+;@     requires
+;@         dst + strlen((const char *)dst) + strlen((const char *)src) < src
+;@         || src + strlen((const char *)src) < dst;
+;@     modifies
+;@         dst[strlen((const char *)dst) .. strlen((const char *)dst) + strlen((const char *)src) + 1];
+;@     ensures
+;@         result == dst;
+;@         strcmp((const char *)dst + old(strlen((const char *)dst)), (const char *)src) == 0;
+;@     tests
+;@         samples 1000000;
+;@         dst, src in string(0 .. 300);
 ;===------------------------------------------------------------------------===;
-
 _strcat:
-	push	de		; save dest for return
-	; Find end of dest
-	ld	h, d
-	ld	l, e		; HL = dest
-_strcat_find:
-	ld	a, (hl+)		; A = *HL, HL++
-	or	a
-	jr	nz, _strcat_find
-	dec	hl		; HL = null terminator of dest
-	; Copy src. DE=end_of_dest, HL=src
-	ld	d, h
-	ld	e, l		; DE = end of dest (write target)
-	ld	h, b
-	ld	l, c		; HL = src (for ldi a,(hl))
-_strcat_copy:
-	ld	a, (hl+)		; A = *src, HL++
-	ld	(de), a
-	or	a
-	jr	z, _strcat_done
-	inc	de
-	jr	_strcat_copy
-_strcat_done:
-	pop	bc		; BC = original dest
-	ret
+    ld      h, d
+    ld      l, e
+__strcat_end:
+    ld      a, (hl+)
+    or      a
+    jr      nz, __strcat_end
+    dec     hl              ; HL = the terminator of dst
+__strcat_loop:
+    ld      a, (bc)
+    inc     bc
+    ld      (hl+), a
+    or      a
+    jr      nz, __strcat_loop
+    ld      b, d
+    ld      c, e            ; BC = dst
+    ret

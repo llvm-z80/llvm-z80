@@ -1,26 +1,28 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strcpy
-
+    .area   _CODE
+    .globl  _strcpy
 ;===------------------------------------------------------------------------===;
-; _strcpy - Copy string
-;
-; Input:  DE = dest, BC = src
-; Output: BC = dest
-; Uses LDI A,(HL) for auto-incrementing source reads.
+;@ uint8_t *strcpy(uint8_t *dst, const uint8_t *src)
+;@     requires
+;@         dst + strlen((const char *)src) < src || src + strlen((const char *)src) < dst;
+;@     modifies
+;@         dst[0 .. strlen((const char *)src) + 1];
+;@     ensures
+;@         result == dst;
+;@         strcmp((const char *)dst, (const char *)src) == 0;
+;@     tests
+;@         samples 1000000;
+;@         src in string(0 .. 300);
 ;===------------------------------------------------------------------------===;
-
 _strcpy:
-	push	de		; save dest for return
-	ld	h, b
-	ld	l, c		; HL = src
-_strcpy_loop:
-	ld	a, (hl+)		; A = *src, HL++
-	ld	(de), a
-	or	a
-	jr	z, _strcpy_done
-	inc	de
-	jr	_strcpy_loop
-_strcpy_done:
-	pop	bc		; BC = original dest
-	ret
+    ld      h, d
+    ld      l, e            ; HL = dst
+__strcpy_loop:
+    ld      a, (bc)
+    inc     bc
+    ld      (hl+), a
+    or      a
+    jr      nz, __strcpy_loop
+    ld      b, d
+    ld      c, e            ; BC = dst
+    ret

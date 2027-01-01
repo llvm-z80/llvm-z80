@@ -1,19 +1,23 @@
 ; SPDX-License-Identifier: Zlib OR Apache-2.0 WITH LLVM-exception OR MIT
-	.area _CODE
-	.globl _strlen
-
+    .area   _CODE
+    .globl  _strlen
 ;===------------------------------------------------------------------------===;
-; _strlen - Get string length
-;
-; Input:  HL = pointer to null-terminated string
-; Output: DE = length (number of bytes before null terminator)
+;@ uint16_t strlen(const uint8_t *s)
+;@     ensures
+;@         result == strlen((const char *)s);
+;@     tests
+;@         samples 1000000;
+;@         s in string(0 .. 600);
 ;===------------------------------------------------------------------------===;
 _strlen:
-	ld	de, #0		; length = 0
-_strlen_loop:
-	ld	a, (hl)
-	or	a
-	ret	z		; found null terminator, DE = length
-	inc	hl
-	inc	de
-	jr	_strlen_loop
+    xor     a
+    ld      b, a
+    ld      c, a
+    cpir                    ; BC = -(length + 1)
+    ld      a, b
+    cpl
+    ld      d, a
+    ld      a, c
+    cpl
+    ld      e, a            ; DE = length
+    ret

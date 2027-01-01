@@ -6,7 +6,7 @@
 ;@     ensures
 ;@         same(result, truncf(x));
 ;@     tests
-;@         samples 1500000000;
+;@         prove unroll 9;
 ;===------------------------------------------------------------------------===;
 _truncf:
     ld      a, e
@@ -30,12 +30,11 @@ __truncf_mask:
     jr      nz, __truncf_mask
 __truncf_clear:
     ld      l, a            ; L = the integer bits of that byte
-    ld      a, h
-    cp      #16
-    jr      nc, __truncf_c
+    bit     4, h
+    jr      nz, __truncf_c
     ld      c, #0
-    cp      #8
-    jr      nc, __truncf_b
+    bit     3, h
+    jr      nz, __truncf_b
     ld      b, #0
     ld      a, l
     and     e
