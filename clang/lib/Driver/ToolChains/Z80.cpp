@@ -330,11 +330,16 @@ Z80ToolChain::Z80ToolChain(const Driver &D, const llvm::Triple &Triple,
   getFilePaths().push_back(std::string(FileDir));
   loadMultilibsFromYAML(Args, D, FileDir);
   // Search lib/<arch> in the resource directory for the builtins library.
+  SmallString<256> LibDir(getDriver().ResourceDir);
+  llvm::sys::path::append(LibDir, "lib", Triple.getArchName());
   for (const Multilib &M : getOrderedMultilibs()) {
-    SmallString<256> LibDir(getDriver().ResourceDir);
-    llvm::sys::path::append(LibDir, "lib", Triple.getArchName(), M.gccSuffix());
-    getLibraryPaths().push_back(std::string(LibDir));
+    if (M.isDefault())
+      continue;
+    SmallString<256> VariantDir(LibDir);
+    llvm::sys::path::append(VariantDir, M.gccSuffix());
+    getLibraryPaths().push_back(std::string(VariantDir));
   }
+  getLibraryPaths().push_back(std::string(LibDir));
 }
 
 Tool *Z80ToolChain::buildAssembler() const {

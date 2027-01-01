@@ -11,6 +11,9 @@ endif()
 # So use the C archive rule, which creates a new archive on each build.
 set_target_properties(clang_rt.builtins-${arch} PROPERTIES LINKER_LANGUAGE C)
 
+# MinSizeRel passes -Os to the builtins build, which is not what we want here.
+target_compile_options(clang_rt.builtins-${arch} PRIVATE -O2)
+
 # Build the library that clang links at -Os and -Oz.
 set(size_lib clang_rt.builtins-size-${arch})
 list(TRANSFORM ${arch}_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/../
