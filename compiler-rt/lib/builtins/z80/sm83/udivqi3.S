@@ -13,6 +13,31 @@
 ___udivqi3:
     cp      e
     jr      c, ___udivqi3_zero  ; a < b
+#ifdef __OPTIMIZE_SIZE__
+    ; A = remainder, D = dividend, then quotient
+    ld      d, a
+    xor     a
+    ld      b, #4
+___udivqi3_loop:
+    sla     d
+    rla
+    cp      e
+    jr      c, ___udivqi3_0
+    sub     e
+    inc     d
+___udivqi3_0:
+    sla     d
+    rla
+    cp      e
+    jr      c, ___udivqi3_1
+    sub     e
+    inc     d
+___udivqi3_1:
+    dec     b
+    jr      nz, ___udivqi3_loop
+    ld      a, d
+    ret
+#else
     ; H:L = a << 4, the state after four steps if no step subtracts
     ld      d, a
     swap    a
@@ -85,6 +110,7 @@ ___udivqi3_6:
 ___udivqi3_7:
     ld      a, l
     ret
+#endif
 ___udivqi3_zero:
     xor     a
     ret

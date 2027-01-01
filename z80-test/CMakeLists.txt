@@ -182,8 +182,10 @@ set(lld_test_dir ${LLVM_MAIN_SRC_DIR}/../lld/test)
 if("clang" IN_LIST LLVM_ENABLE_PROJECTS)
   file(GLOB clang_z80_tests CONFIGURE_DEPENDS
     ${clang_test_dir}/*/*z80* ${clang_test_dir}/*/*sm83*)
-  # An upstream test that also covers Z80 is listed by hand.
-  list(APPEND clang_z80_tests ${clang_test_dir}/Driver/mdouble.c)
+  # Upstream tests that also cover Z80 are listed by hand.
+  list(APPEND clang_z80_tests
+    ${clang_test_dir}/Driver/mdouble.c
+    ${clang_test_dir}/Driver/print-multi-selection-flags.c)
   list(REMOVE_DUPLICATES clang_z80_tests)
   list(APPEND z80_lit_paths ${clang_z80_tests})
   list(APPEND z80_test_depends clang)

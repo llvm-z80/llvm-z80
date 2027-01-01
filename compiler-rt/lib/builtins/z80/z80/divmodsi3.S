@@ -106,6 +106,24 @@ __divmodsi_q:
 __compiler_rt_divmodsi_abs:
     bit     7, 7(ix)
     jr      z, __divmodsi_absn
+#ifdef __OPTIMIZE_SIZE__
+    push    hl
+    push    ix
+    pop     hl
+    inc     hl
+    inc     hl
+    inc     hl
+    inc     hl
+    ld      b, #4
+    xor     a
+__divmodsi_absbyte:
+    ld      a, #0
+    sbc     a, (hl)
+    ld      (hl), a
+    inc     hl
+    djnz    __divmodsi_absbyte
+    pop     hl
+#else
     xor     a
     ld      b, a
     sub     4(ix)
@@ -119,6 +137,7 @@ __compiler_rt_divmodsi_abs:
     ld      a, b
     sbc     a, 7(ix)
     ld      7(ix), a
+#endif
 __divmodsi_absn:
     bit     7, h
     ret     z
@@ -197,6 +216,12 @@ __udivmodsi_over:
     or      a
     jr      __udivmodsi_next
 __udivmodsi_big:
+#ifdef __OPTIMIZE_SIZE__
+    push    de
+    pop     iy
+    ld      de, #0
+    ld      b, #16
+#else
     ld      a, l
     sub     6(ix)
     ld      a, h
@@ -217,6 +242,7 @@ __udivmodsi_three:
     pop     iy
     ld      d, #0
     ld      e, a
+#endif
     ld      c, 4(ix)
 __udivmodsi_bigstep:
     add     iy, iy
@@ -254,7 +280,9 @@ __udivmodsi_bigdone:
     pop     de
     ld      hl, #0
     ret
+#ifndef __OPTIMIZE_SIZE__
 __udivmodsi_zero:
     ex      de, hl
     ld      iy, #0
     jr      __udivmodsi_bigdone
+#endif

@@ -49,6 +49,19 @@ ___umulhi3_big:
 ; as the multiplier shifts out. BC and DE are kept.
 ___umulhi3_byte:
     ld      hl, #0
+    cp      #16
+    jr      nc, ___umulhi3_byte8
+    ; Below 16, four steps are enough.
+    add     a, a
+    add     a, a
+    add     a, a
+    add     a, a
+    jr      ___umulhi3_low4
+___umulhi3_byte8:
+#ifdef __OPTIMIZE_SIZE__
+    ; Run the four steps below twice.
+    call    ___umulhi3_low4
+#else
     add     a, a
     jr      nc, ___umulhi3_0
     ld      h, d
@@ -72,6 +85,8 @@ ___umulhi3_2:
     add     hl, de
     adc     a, #0
 ___umulhi3_3:
+#endif
+___umulhi3_low4:
     add     hl, hl
     rla
     jr      nc, ___umulhi3_4

@@ -9,6 +9,11 @@
 ;@         exhaustive;
 ;===------------------------------------------------------------------------===;
 ___mulhi3:
+#ifdef __OPTIMIZE_SIZE__
+    call    ___umulhi3      ; HL = low half of the product
+    ex      de, hl
+    ret
+#else
     ld      a, h
     or      a
     ld      a, l
@@ -80,3 +85,4 @@ ___mulhi3_6:
 ___mulhi3_7:
     ex      de, hl
     ret
+#endif

@@ -13,6 +13,30 @@
 ___udivqi3:
     cp      l
     jr      c, ___udivqi3_zero  ; a < b
+#ifdef __OPTIMIZE_SIZE__
+    ; A = remainder, D = dividend, then quotient
+    ld      d, a
+    xor     a
+    ld      b, #4
+___udivqi3_loop:
+    sla     d
+    rla
+    cp      l
+    jr      c, ___udivqi3_0
+    sub     l
+    inc     d
+___udivqi3_0:
+    sla     d
+    rla
+    cp      l
+    jr      c, ___udivqi3_1
+    sub     l
+    inc     d
+___udivqi3_1:
+    djnz    ___udivqi3_loop
+    ld      a, d
+    ret
+#else
     ; A:D = a << 4, the state after four steps if no step subtracts. D collects
     ; the quotient inverted: the carry is set if a step did not subtract.
     ld      h, a
@@ -83,6 +107,7 @@ ___udivqi3_7:
     ld      a, d
     cpl
     ret
+#endif
 ___udivqi3_zero:
     xor     a
     ret

@@ -271,6 +271,11 @@ ___mulsf3_byte:
     dec     e
     jr      z, ___mulsf3_byte_zero
     srl     e
+#ifdef __OPTIMIZE_SIZE__
+    ; Run the four steps below twice.
+    call    ___mulsf3_steps4
+___mulsf3_steps4:
+#else
     jr      nc, ___mulsf3_no_add0
     add     hl, bc
     adc     a, d
@@ -303,6 +308,7 @@ ___mulsf3_no_add3:
     rr      h
     rr      l
     rr      e
+#endif
     jr      nc, ___mulsf3_no_add4
     add     hl, bc
     adc     a, d

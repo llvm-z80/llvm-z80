@@ -225,13 +225,11 @@ void z80::SDCCLinker::ConstructJob(Compilation &C, const JobAction &JA,
   if (DefaultLibs) {
     // Then the supplementary runtime. -k <dir> -l <name> links only the
     // modules referenced.
-    SmallString<256> LibDir(TC.getDriver().Dir);
-    llvm::sys::path::append(LibDir, "..", "lib", SubDir);
-    SmallString<256> LibFile(LibDir);
-    llvm::sys::path::append(LibFile, RtLibName);
+    std::string LibFile = TC.GetFilePath(RtLibName);
     if (llvm::sys::fs::exists(LibFile)) {
       CmdArgs.push_back("-k");
-      CmdArgs.push_back(Args.MakeArgString(LibDir));
+      CmdArgs.push_back(
+          Args.MakeArgString(llvm::sys::path::parent_path(LibFile)));
       CmdArgs.push_back("-l");
       CmdArgs.push_back(RtLibBase);
     } else {
@@ -326,9 +324,21 @@ Z80ToolChain::Z80ToolChain(const Driver &D, const llvm::Triple &Triple,
                            const ArgList &Args)
     : ToolChain(D, Triple, Args) {
   getProgramPaths().push_back(getDriver().Dir);
+  // Search lib/<arch> for the SDCC runtime and multilib.yaml.
+  SmallString<256> FileDir(getDriver().Dir);
+  llvm::sys::path::append(FileDir, "..", "lib", Triple.getArchName());
+  getFilePaths().push_back(std::string(FileDir));
+  loadMultilibsFromYAML(Args, D, FileDir);
   // Search lib/<arch> in the resource directory for the builtins library.
   SmallString<256> LibDir(getDriver().ResourceDir);
   llvm::sys::path::append(LibDir, "lib", Triple.getArchName());
+  for (const Multilib &M : getOrderedMultilibs()) {
+    if (M.isDefault())
+      continue;
+    SmallString<256> VariantDir(LibDir);
+    llvm::sys::path::append(VariantDir, M.gccSuffix());
+    getLibraryPaths().push_back(std::string(VariantDir));
+  }
   getLibraryPaths().push_back(std::string(LibDir));
 }
 

@@ -9,6 +9,9 @@
 ;@         exhaustive;
 ;===------------------------------------------------------------------------===;
 ___mulhi3:
+#ifdef __OPTIMIZE_SIZE__
+    jp      ___umulhisi3        ; BC = low half of the product
+#else
     ld      hl, #0          ; result
     ld      a, d
     or      a
@@ -76,3 +79,4 @@ ___mulhi3_7:
     ld      b, h
     ld      c, l
     ret
+#endif
