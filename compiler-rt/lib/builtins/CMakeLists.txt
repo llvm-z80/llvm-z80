@@ -1080,6 +1080,8 @@ set(m68k_SOURCES ${GENERIC_SOURCES})
 set(z80_SOURCES
   z80/z80/addhf3.S
   z80/z80/addsf3.S
+  z80/z80/ashlsi3.S
+  z80/z80/ashrsi3.S
   z80/z80/bcmp.S
   z80/z80/bzero.S
   z80/z80/call_iy.S
@@ -1112,6 +1114,7 @@ set(z80_SOURCES
   z80/z80/fmodf.S
   z80/z80/lrintf.S
   z80/z80/lroundf.S
+  z80/z80/lshrsi3.S
   z80/z80/memchr.S
   z80/z80/memcmp.S
   z80/z80/memcpy.S
@@ -1125,6 +1128,9 @@ set(z80_SOURCES
   z80/z80/mulhisi3.S
   z80/z80/mulsf3.S
   z80/z80/mulsi3.S
+  z80/z80/reg_ashlsi3.S
+  z80/z80/reg_ashrsi3.S
+  z80/z80/reg_lshrsi3.S
   z80/z80/reg_memcpy.S
   z80/z80/reg_memmove.S
   z80/z80/reg_memset.S
@@ -1153,6 +1159,8 @@ set(z80_SOURCES
 # SM83 arch
 set(sm83_SOURCES
   z80/sm83/addsf3.S
+  z80/sm83/ashlsi3.S
+  z80/sm83/ashrsi3.S
   z80/sm83/bcmp.S
   z80/sm83/bzero.S
   z80/sm83/call_hl.S
@@ -1181,6 +1189,7 @@ set(sm83_SOURCES
   z80/sm83/fmodf.S
   z80/sm83/lrintf.S
   z80/sm83/lroundf.S
+  z80/sm83/lshrsi3.S
   z80/sm83/memchr.S
   z80/sm83/memcmp.S
   z80/sm83/memcpy.S
@@ -1193,6 +1202,9 @@ set(sm83_SOURCES
   z80/sm83/mulhisi3.S
   z80/sm83/mulsf3.S
   z80/sm83/mulsi3.S
+  z80/sm83/reg_ashlsi3.S
+  z80/sm83/reg_ashrsi3.S
+  z80/sm83/reg_lshrsi3.S
   z80/sm83/reg_memcpy.S
   z80/sm83/reg_memmove.S
   z80/sm83/reg_memset.S

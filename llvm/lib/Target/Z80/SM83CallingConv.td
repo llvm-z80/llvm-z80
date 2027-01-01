@@ -32,7 +32,8 @@ def CC_SM83_SDCCCall1 : CallingConv<[
 // The internal convention for runtime helpers that only the backend calls.
 def CC_SM83_Builtin : CallingConv<[
   CCIfType<[i8], CCAssignToReg<[A, E, C, L]>>,
-  CCIfType<[i16], CCAssignToReg<[DE, BC, HL]>>
+  CCIfType<[i16], CCAssignToReg<[DE, BC, HL]>>,
+  CCIfType<[i32], CCCustom<"CC_Z80_Assign_DEBC">>
 ]>;
 
 // The return convention for __sdcccall(1) and the runtime helpers.
