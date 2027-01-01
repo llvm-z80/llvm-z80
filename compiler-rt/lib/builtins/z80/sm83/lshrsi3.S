@@ -11,9 +11,9 @@
 ;@         samples 10000000;
 ;===------------------------------------------------------------------------===;
 ___lshrsi3:
-    ldhl    sp, #2
-    ld      a, (hl)         ; A = low byte of b
-    call    ___reg_lshrsi3
     pop     hl              ; HL = return address
-    pop     af              ; drop b
-    jp      (hl)
+    dec     sp
+    pop     af              ; A = low byte of b
+    inc     sp              ; drop b
+    push    hl
+    jp      ___reg_lshrsi3
