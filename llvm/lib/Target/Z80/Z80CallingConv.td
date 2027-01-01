@@ -61,7 +61,8 @@ def CC_Z80_Z88dkFastCall : CallingConv<[
 // Every argument goes in a register.
 def CC_Z80_Builtin : CallingConv<[
   CCIfType<[i8], CCAssignToReg<[A, L, E, C]>>,
-  CCIfType<[i16], CCAssignToReg<[HL, DE, BC]>>
+  CCIfType<[i16], CCAssignToReg<[HL, DE, BC]>>,
+  CCIfType<[i32], CCCustom<"CC_Z80_Assign_HLDE">>
 ]>;
 
 // The return convention for __sdcccall(1) and the runtime helpers.

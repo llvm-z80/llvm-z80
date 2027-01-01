@@ -1,11 +1,18 @@
 // RUN: %cc %s -o %t
-// RUN: %run --expect-result=0x00FF %t
+// RUN: %run --expect-result=0x07FF %t
 
-/* Unsigned and signed shifts of 8-bit and 16-bit values by constant and
-   variable amounts. */
+/* Unsigned and signed shifts by constant and variable amounts. */
 typedef unsigned char uint8_t;
 typedef unsigned short uint16_t;
 typedef short int16_t;
+typedef unsigned long uint32_t;
+typedef long int32_t;
+typedef unsigned long long uint64_t;
+typedef long long int64_t;
+
+uint32_t __ashlsi3(uint32_t a, int b);
+uint32_t __lshrsi3(uint32_t a, int b);
+int32_t __ashrsi3(int32_t a, int b);
 
 int main() {
     uint16_t status = 0;
@@ -73,6 +80,50 @@ int main() {
         uint16_t l = a << 8;
         uint16_t r = a >> 8;
         if (l == 0x3400 && r == 0x0012) status |= (1 << 7);
+    }
+
+    /* Bit 8: 32-bit variable shifts by 0..31 match repeated 1-bit shifts */
+    {
+        volatile uint32_t val = 0x92345678;
+        uint32_t l = val, r = val;
+        int32_t s = val;
+        uint8_t ok = 1;
+        for (volatile uint8_t i = 0; i < 32; i++) {
+            if (val << i != l || val >> i != r || (int32_t)val >> i != s)
+                ok = 0;
+            l <<= 1;
+            r >>= 1;
+            s >>= 1;
+        }
+        if (ok) status |= (1 << 8);
+    }
+
+    /* Bit 9: 64-bit variable shifts by 0..63 match repeated 1-bit shifts */
+    {
+        volatile uint64_t val = 0x923456789ABCDEF1;
+        uint64_t l = val, r = val;
+        int64_t s = val;
+        uint8_t ok = 1;
+        for (volatile uint8_t i = 0; i < 64; i++) {
+            if (val << i != l || val >> i != r || (int64_t)val >> i != s)
+                ok = 0;
+            l <<= 1;
+            r >>= 1;
+            s >>= 1;
+        }
+        if (ok) status |= (1 << 9);
+    }
+
+    /* Bit 10: the C entry points of the 32-bit shift routines */
+    {
+        volatile uint32_t val = 0x92345678;
+        uint8_t ok = 1;
+        for (volatile uint8_t i = 0; i < 32; i++) {
+            if (__ashlsi3(val, i) != val << i || __lshrsi3(val, i) != val >> i ||
+                __ashrsi3(val, i) != (int32_t)val >> i)
+                ok = 0;
+        }
+        if (ok) status |= (1 << 10);
     }
 
     return status;

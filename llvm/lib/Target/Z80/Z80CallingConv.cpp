@@ -35,9 +35,11 @@ static bool assignRegPair(MCPhysReg Hi, MCPhysReg Lo, unsigned ValNo, MVT ValVT,
                           CCValAssign::LocInfo LocInfo, CCState &State) {
   if (State.isAllocated(Hi) || State.isAllocated(Lo))
     return false;
-  // Prevent a later i8 from being allocated to A.
-  State.AllocateReg(Hi, /*ShadowReg=*/Z80::A);
+  State.AllocateReg(Hi);
   State.AllocateReg(Lo);
+  // Prevent a later i8 from being allocated to A.
+  if (State.getCallingConv() != CallingConv::Z80_Builtin)
+    State.AllocateReg(Z80::A);
   for (MCPhysReg Reg : {Lo, Hi})
     State.addLoc(
         CCValAssign::getCustomReg(ValNo, ValVT, Reg, MVT::i16, LocInfo));

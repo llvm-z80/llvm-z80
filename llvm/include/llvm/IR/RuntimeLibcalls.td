@@ -5405,24 +5405,22 @@ def : LibraryExclusion<"libm", isXCore, [sincos, sincosf]>;
 // Z80 Runtime Libcalls
 //===----------------------------------------------------------------------===//
 
-// Compiler-emitted block copies use these instead of the C routines, which
-// take the length on the stack. They take every argument in a register and
-// return nothing, like ARM's __aeabi_mem*.
+// Helpers that take every argument in a register.
+// These functions use a separate convention that takes arguments more
+// efficiently than the C routines, which helps the compiler optimize.
 def __reg_memcpy : RuntimeLibcallImpl<MEMCPY>;
 def __reg_memmove : RuntimeLibcallImpl<MEMMOVE>;
 def __reg_memset : RuntimeLibcallImpl<MEMSET>;
-
-def Z80MemCalls : LibcallsWithCC<
-  (add __reg_memcpy, __reg_memmove, __reg_memset),
-  Z80_BUILTIN>;
+def __reg_ashlsi3 : RuntimeLibcallImpl<SHL_I32>;
+def __reg_lshrsi3 : RuntimeLibcallImpl<SRL_I32>;
+def __reg_ashrsi3 : RuntimeLibcallImpl<SRA_I32>;
 
 // Indirect CALL trampoline
 def _call_iy : RuntimeLibcallImpl<Z80_CALL_IY>;
 def _call_hl : RuntimeLibcallImpl<Z80_CALL_HL>;
 
+// 16x16 multiplies
 def __umulhi3 : RuntimeLibcallImpl<Z80_UMULH_I16>;
-
-// 16x16 multiplies to 32 bits.
 def __mulhisi3 : RuntimeLibcallImpl<Z80_SMUL_LOHI_I16>;
 def __umulhisi3 : RuntimeLibcallImpl<Z80_UMUL_LOHI_I16>;
 
@@ -5435,8 +5433,9 @@ def isZ80SDCCEnv : RuntimeLibcallAvailability<(all_of IsZ80Family, IsSDCCEnv)>;
 
 // The universal Z80 helpers in compiler-rt.
 defvar Z80CompilerRtImpls =
-  (add Z80MemCalls,
-       LibcallsWithCC<(add __udivqi3, __umodqi3), Z80_BUILTIN>,
+  (add LibcallsWithCC<(add __reg_memcpy, __reg_memmove, __reg_memset,
+                           __reg_ashlsi3, __reg_lshrsi3, __reg_ashrsi3),
+                      Z80_BUILTIN>,
        __umulhi3, __divmodhi4, __udivmodhi4, __divmodsi4, __udivmodsi4);
 
 def Z80CompilerRt : LibcallLibrary<"compiler-rt",
@@ -5450,10 +5449,11 @@ def Z80SystemLibrary
                            ["compiler-rt", "libatomic", "llvm-client-runtime",
                             "libm", "libc", "unwind"]>;
 
-// Z80CompilerRt re-adds these with every argument in a register.
-def : LibraryExclusion<"compiler-rt", isZ80DefaultEnv, [__udivqi3, __umodqi3]>;
-// Replaced by Z80MemCalls.
+// Replaced by the __reg_mem* helpers.
 def : LibraryExclusion<"libc", isZ80Family, [memcpy, memmove, memset]>;
+// Replaced by the __reg_*si3 helpers.
+def : LibraryExclusion<"compiler-rt", isZ80Family,
+                       [__ashlsi3, __lshrsi3, __ashrsi3]>;
 
 // SDCC's runtime
 def _mulint : RuntimeLibcallImpl<MUL_I16>;
@@ -5525,8 +5525,6 @@ def Z80SDCCSystemLibrary
                            ["libsdcc", "compiler-rt", "libatomic",
                             "llvm-client-runtime", "libm", "libc", "unwind"]>;
 
-// Z80SDCCCompilerRt re-adds these with every argument in a register.
-def : LibraryExclusion<"compiler-rt", isZ80SDCCEnv, [__udivqi3, __umodqi3]>;
 // Replaced by libsdcc.
 def : LibraryExclusion<"compiler-rt", isZ80SDCCEnv, Z80LibsdccOptOut>;
 

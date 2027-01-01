@@ -393,11 +393,15 @@ Z80LegalizerInfo::Z80LegalizerInfo(const Z80Subtarget &STI) {
   // clampScalar(1) must come before clampScalar(0).
   // Splitting a wide shift adds comparisons of the shift amount.
   // An s8 amount keeps these comparisons to a single byte.
+  // i8, i16: legal
+  // i32:     custom (__reg_ashlsi3 for a variable amount, else narrow)
+  // i64+:    narrow (split into halves)
   getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR})
       .legalFor({{S8, S8}, {S16, S8}})
       .scalarize(0)
       .widenScalarToNextPow2(0)
       .clampScalar(1, S8, S8)
+      .customFor({{S32, S8}})
       .clampScalar(0, S8, S16);
 
   // G_USHLSAT, G_SSHLSAT
@@ -763,6 +767,31 @@ bool Z80LegalizerInfo::legalizeCustom(LegalizerHelper &Helper, MachineInstr &MI,
             LC, {MI.getOperand(0).getReg(), Type::getInt32Ty(Ctx), 0},
             {{L.getReg(0), I16Ty, 0}, {R.getReg(0), I16Ty, 1}}, LocObserver,
             &MI) != LegalizerHelper::Legalized)
+      return false;
+    MI.eraseFromParent();
+    return true;
+  }
+
+  case TargetOpcode::G_SHL:
+  case TargetOpcode::G_LSHR:
+  case TargetOpcode::G_ASHR: {
+    // shl a, n  -> __reg_ashlsi3 a, n
+    // lshr a, n -> __reg_lshrsi3 a, n
+    // ashr a, n -> __reg_ashrsi3 a, n
+    // Constant amounts are split into i16 shifts.
+    auto [Dst, Src, Amt] = MI.getFirst3Regs();
+    if (getIConstantVRegValWithLookThrough(Amt, MRI))
+      return Helper.narrowScalar(MI, 0, S16) == LegalizerHelper::Legalized;
+
+    unsigned Opc = MI.getOpcode();
+    RTLIB::Libcall LC = Opc == TargetOpcode::G_SHL    ? RTLIB::SHL_I32
+                        : Opc == TargetOpcode::G_LSHR ? RTLIB::SRL_I32
+                                                      : RTLIB::SRA_I32;
+    LLVMContext &Ctx = MIRBuilder.getMF().getFunction().getContext();
+    Type *I32Ty = Type::getInt32Ty(Ctx);
+    if (Helper.createLibcall(LC, {Dst, I32Ty, 0},
+                             {{Src, I32Ty, 0}, {Amt, Type::getInt8Ty(Ctx), 1}},
+                             LocObserver, &MI) != LegalizerHelper::Legalized)
       return false;
     MI.eraseFromParent();
     return true;

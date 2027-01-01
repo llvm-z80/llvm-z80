@@ -100,3 +100,69 @@ define void @g_memcpy_zero() {
   call void @llvm.memcpy.p0.p0.i16(ptr @dst, ptr @src, i16 0, i1 false)
   ret void
 }
+
+define i32 @g_shl32(i32 %val, i8 %amt) {
+; Z80-LABEL: g_shl32:
+; Z80:         push hl
+; Z80-NEXT:    ld hl,4
+; Z80-NEXT:    add hl,sp
+; Z80-NEXT:    ld a,(hl)
+; Z80-NEXT:    pop hl
+; Z80-NEXT:    call ___reg_ashlsi3
+;
+; SM83-LABEL: g_shl32:
+; SM83:        ldhl sp,2
+; SM83-NEXT:   ld a,(hl)
+; SM83-NEXT:   call ___reg_ashlsi3
+  %ext = zext i8 %amt to i32
+  %r = shl i32 %val, %ext
+  ret i32 %r
+}
+
+define i32 @g_lshr32(i32 %val, i8 %amt) {
+; Z80-LABEL: g_lshr32:
+; Z80:         push hl
+; Z80-NEXT:    ld hl,4
+; Z80-NEXT:    add hl,sp
+; Z80-NEXT:    ld a,(hl)
+; Z80-NEXT:    pop hl
+; Z80-NEXT:    call ___reg_lshrsi3
+;
+; SM83-LABEL: g_lshr32:
+; SM83:        ldhl sp,2
+; SM83-NEXT:   ld a,(hl)
+; SM83-NEXT:   call ___reg_lshrsi3
+  %ext = zext i8 %amt to i32
+  %r = lshr i32 %val, %ext
+  ret i32 %r
+}
+
+define i32 @g_ashr32(i32 %val, i8 %amt) {
+; Z80-LABEL: g_ashr32:
+; Z80:         push hl
+; Z80-NEXT:    ld hl,4
+; Z80-NEXT:    add hl,sp
+; Z80-NEXT:    ld a,(hl)
+; Z80-NEXT:    pop hl
+; Z80-NEXT:    call ___reg_ashrsi3
+;
+; SM83-LABEL: g_ashr32:
+; SM83:        ldhl sp,2
+; SM83-NEXT:   ld a,(hl)
+; SM83-NEXT:   call ___reg_ashrsi3
+  %ext = zext i8 %amt to i32
+  %r = ashr i32 %val, %ext
+  ret i32 %r
+}
+
+define i32 @g_shl32_const(i32 %val) {
+; Z80-LABEL: g_shl32_const:
+; Z80-NOT:     call
+; Z80:         ret
+;
+; SM83-LABEL: g_shl32_const:
+; SM83-NOT:    call
+; SM83:        ret
+  %r = shl i32 %val, 9
+  ret i32 %r
+}
