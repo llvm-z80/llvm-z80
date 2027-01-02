@@ -14,43 +14,15 @@
 ;@         result == (a != a || b != b);
 ;@     tests
 ;@         prove;
-;@
-;@ int16_t __eqhf2(_Float16 a, _Float16 b)
-;@     ensures
-;@         a != a || b != b ? result == 1
-;@         : a < b ? result == -1
-;@         : a == b ? result == 0
-;@         : result == 1;
-;@     tests
-;@         prove;
-;@
-;@ int16_t __nehf2(_Float16 a, _Float16 b)
-;@     ensures
-;@         a != a || b != b ? result == 1
-;@         : a < b ? result == -1
-;@         : a == b ? result == 0
-;@         : result == 1;
-;@     tests
-;@         prove;
-;@
-;@ int16_t __lthf2(_Float16 a, _Float16 b)
-;@     ensures
-;@         a != a || b != b ? result == 1
-;@         : a < b ? result == -1
-;@         : a == b ? result == 0
-;@         : result == 1;
-;@     tests
-;@         prove;
-;@
-;@ int16_t __lehf2(_Float16 a, _Float16 b)
-;@     ensures
-;@         a != a || b != b ? result == 1
-;@         : a < b ? result == -1
-;@         : a == b ? result == 0
-;@         : result == 1;
-;@     tests
-;@         prove;
-;@
+;===------------------------------------------------------------------------===;
+___unordhf2:
+    call    __hf_isnan
+    jr      c, __hf_sign        ; return 1
+__hf_equal:
+    ld      de, #0
+    ret
+
+;===------------------------------------------------------------------------===;
 ;@ int16_t __gthf2(_Float16 a, _Float16 b)
 ;@     ensures
 ;@         a != a || b != b ? result == -1
@@ -59,92 +31,66 @@
 ;@         : result == 1;
 ;@     tests
 ;@         prove;
-;@
-;@ int16_t __gehf2(_Float16 a, _Float16 b)
+;===------------------------------------------------------------------------===;
+___gthf2:
+___gehf2:
+    call    __hf_isnan
+    jr      c, __hf_return      ; return -1
+    jr      __hf_ordered
+
+;===------------------------------------------------------------------------===;
+;@ int16_t __lthf2(_Float16 a, _Float16 b)
 ;@     ensures
-;@         a != a || b != b ? result == -1
+;@         a != a || b != b ? result == 1
 ;@         : a < b ? result == -1
 ;@         : a == b ? result == 0
 ;@         : result == 1;
 ;@     tests
 ;@         prove;
 ;===------------------------------------------------------------------------===;
-
-___unordhf2:
-    call    __hf_nan
-    jr      c, __hf_unord_yes
-    ex      de, hl
-    call    __hf_nan
-    ld      de, #0
-    ret     nc
-__hf_unord_yes:
-    ld      de, #1
-    ret
-
 ___eqhf2:
 ___nehf2:
 ___lthf2:
 ___lehf2:
-    ld      b, #1           ; result for a NaN operand
-    jr      __hf_cmp
-___gthf2:
-___gehf2:
-    ld      b, #0xFF
-__hf_cmp:
-    call    __hf_nan
-    jr      c, __hf_ret_b
-    ex      de, hl
-    call    __hf_nan
-    jr      c, __hf_ret_b
-    ex      de, hl
-
-    ; both zero (either sign) -> equal
+    call    __hf_isnan
+    jr      c, __hf_sign        ; return 1
+__hf_ordered:
     ld      a, h
     or      d
-    and     #0x7F
+    ld      b, a
+    add     a, a
     or      l
     or      e
-    jr      z, __hf_ret_a
-
-    ; signs differ: a < b when a is negative
-    ld      a, h
-    xor     d
-    rla
-    jr      nc, __hf_same
-    ld      a, h
-    rla
-    sbc     a, a
-    or      #1
-    jr      __hf_ret_a
-__hf_same:
-    ; same sign: compare magnitudes, reversed when negative
-    xor     a
+    jr      z, __hf_equal       ; both are zero
     sbc     hl, de
-    jr      z, __hf_ret_a
-    sbc     a, a
-    or      #1
-    bit     7, d
-    jr      z, __hf_ret_a
-    neg
-    jr      __hf_ret_a
-__hf_ret_b:
-    ld      a, b
-__hf_ret_a:
-    ld      e, a
-    rla
+    jr      z, __hf_equal
+    ; Carry means a < b as unsigned numbers, which is reversed if a or b is
+    ; negative.
+    rra
+    xor     b
+__hf_sign:
+    ; DE = -1 if bit 7 of A is set, 1 otherwise
+    add     a, a
+__hf_return:
     sbc     a, a
     ld      d, a
+    or      #1
+    ld      e, a
     ret
 
-; CF = 1 if HL is a NaN. Uses A.
-__hf_nan:
+; Set carry and clear bit 7 of A if HL or DE is NaN. Only A and the flags
+; change.
+__hf_isnan:
+    ; Twice the high byte, plus 1 if the low byte is not 0, is above 0xF8
+    xor     a
+    cp      l
     ld      a, h
-    and     #0x7F
-    cp      #0x7C
-    jr      z, __hf_nan_eq
-    ccf                     ; above 0x7C: NaN
-    ret
-__hf_nan_eq:
-    ld      a, l
-    add     a, #0xFF        ; carry if L != 0
+    rla
+    add     a, #7
+    ret     c
+    xor     a
+    cp      e
+    ld      a, d
+    rla
+    add     a, #7
     ret
