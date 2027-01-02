@@ -1165,6 +1165,7 @@ set(sm83_SOURCES
   z80/sm83/bzero.S
   z80/sm83/call_hl.S
   z80/sm83/ceilf.S
+  z80/sm83/cmphf2.S
   z80/sm83/cmpsf2.S
   z80/sm83/divhi3.S
   z80/sm83/divmoddi3.S

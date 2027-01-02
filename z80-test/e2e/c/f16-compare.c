@@ -1,6 +1,6 @@
 // RUN: %cc %s -o %t
 // RUN: %run --expect-result=0x00FF %t
-// UNSUPPORTED: sm83, sdcc
+// UNSUPPORTED: sdcc
 
 /* f16 comparison helpers, called directly until clang emits them. */
 typedef unsigned short uint16_t;
