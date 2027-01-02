@@ -76,7 +76,25 @@ static bool sharesByteWithOtherArm(const Instruction *I) {
   return false;
 }
 
+// Whether memory may change between \p I and the select that uses it.
+// CodeGenPrepare moves an operand it finds expensive to after the branch
+// that replaces the select, past every instruction in between, and checks
+// only that the operand is safe to speculate. A load must not move past a
+// store, so it is only moved when no instruction in between writes memory.
+static bool mayBeClobberedBeforeSelect(const Instruction *I) {
+  auto *Sel = I->hasOneUse() ? dyn_cast<SelectInst>(I->user_back()) : nullptr;
+  if (!Sel || Sel->getParent() != I->getParent())
+    return true;
+  for (const Instruction *J = I->getNextNode(); J != Sel; J = J->getNextNode())
+    if (J->mayWriteToMemory())
+      return true;
+  return false;
+}
+
 bool Z80TTIImpl::isExpensiveToSpeculativelyExecute(const Instruction *I) const {
+  // Keep a load before the branch if moving it could read a newer value.
+  if (I->mayReadFromMemory() && mayBeClobberedBeforeSelect(I))
+    return false;
   // Move integer arithmetic after the branch unless both arms share a byte.
   if (isa<BinaryOperator>(I) && I->getType()->isIntegerTy())
     return !sharesByteWithOtherArm(I);

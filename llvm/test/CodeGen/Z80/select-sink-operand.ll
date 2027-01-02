@@ -10,10 +10,14 @@
 ;   5. Integer arithmetic: moves.
 ;   6. Integer arithmetic leaving a byte shared by both arms: stays.
 ;      A byte is shared when both arms take the byte from the same value.
+;   7. A load with a store between it and the select: stays, since moving
+;      it after the store could read the stored value.
 
 @g = global i16 0, align 1
+@b = global i8 0, align 1
 
 declare i16 @llvm.umin.i16(i16, i16)
+declare void @clobber()
 
 define i1 @keep_compare(i16 %x, i16 %z, i1 %c) {
 ; CHECK-LABEL: @keep_compare(
@@ -62,6 +66,40 @@ define i16 @move_load(i16 %y, i1 %c) {
   %a = load i16, ptr @g, align 1
   %r = select i1 %c, i16 %a, i16 %y
   ret i16 %r
+}
+
+define i8 @keep_load_before_store(i8 %v, i8 %y, i1 %c) {
+; CHECK-LABEL: @keep_load_before_store(
+; CHECK-NEXT:    %a = load i8, ptr @b
+; CHECK-NEXT:    store i8 %v, ptr @b
+; CHECK-NOT:   sink
+; CHECK:       ret i8
+  %a = load i8, ptr @b, align 1
+  store i8 %v, ptr @b, align 1
+  %r = select i1 %c, i8 %y, i8 %a
+  ret i8 %r
+}
+
+define i8 @keep_load_before_call(i8 %y, i1 %c) {
+; CHECK-LABEL: @keep_load_before_call(
+; CHECK-NEXT:    %a = load i8, ptr @b
+; CHECK-NEXT:    call void @clobber()
+; CHECK-NOT:   sink
+; CHECK:       ret i8
+  %a = load i8, ptr @b, align 1
+  call void @clobber()
+  %r = select i1 %c, i8 %a, i8 %y
+  ret i8 %r
+}
+
+define i8 @move_load_after_store(i8 %v, i8 %y, i1 %c) {
+; CHECK-LABEL: @move_load_after_store(
+; CHECK:       select.false.sink:
+; CHECK-NEXT:    %a = load i8, ptr @b
+  store i8 %v, ptr @b, align 1
+  %a = load i8, ptr @b, align 1
+  %r = select i1 %c, i8 %y, i8 %a
+  ret i8 %r
 }
 
 define float @move_float(float %x, float %z, float %y, i1 %c) {
